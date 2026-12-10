@@ -6,7 +6,16 @@ import { useParams, useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { Avatar } from "@/components/Avatar";
 import { ShareCard } from "@/components/ShareCard";
-import { backersFor, computeResults, getLeader, getTiedLeaders, isTieAtTop, voterCount } from "@/lib/tally";
+import {
+  backersFor,
+  buildResultsCsv,
+  computeInstantRunoff,
+  computeResults,
+  getLeader,
+  getTiedLeaders,
+  isTieAtTop,
+  voterCount,
+} from "@/lib/tally";
 import {
   fetchPollFromServer,
   pollPath,
@@ -42,6 +51,19 @@ function RevealPageInner() {
   const tie = poll ? isTieAtTop(poll, votes) : false;
   const tied = poll ? getTiedLeaders(poll, votes) : [];
   const backers = poll && leader ? backersFor(poll, votes, leader.optionId) : [];
+  const irv = poll && poll.choiceType === "ranked" ? computeInstantRunoff(poll, votes) : null;
+
+  function downloadCsv() {
+    if (!poll) return;
+    const csv = buildResultsCsv(poll, votes);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pollcall-results-${poll.code ?? poll.id}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   // Visiting the reveal as the owner settles the poll — except on a tie, which needs a runoff first.
   useEffect(() => {
@@ -200,7 +222,45 @@ function RevealPageInner() {
               <div className="mt-5">
                 <ShareCard question={poll.question} winnerText={leader.text} results={results} total={total} />
               </div>
+              {isOwner && total > 0 && (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={downloadCsv}
+                    className="rounded-full border-2 border-ink bg-paper px-4 py-2 text-sm font-bold transition-transform hover:-translate-y-0.5"
+                  >
+                    Download results (.csv)
+                  </button>
+                </div>
+              )}
             </div>
+
+            {irv && irv.rounds.length > 0 && (
+              <div className="rounded-2xl border-2 border-ink bg-surface p-6 shadow-[3px_3px_0_var(--ink)]">
+                <h2 className="font-display text-xl font-extrabold">Instant-runoff rounds</h2>
+                <div className="mt-4 space-y-4">
+                  {irv.rounds.map((r) => (
+                    <div key={r.round} className="rounded-xl border border-hairline bg-paper p-4">
+                      <p className="text-xs font-bold uppercase tracking-wider text-muted">
+                        Round {r.round} · {r.activeBallots} active {r.activeBallots === 1 ? "ballot" : "ballots"}
+                      </p>
+                      <ul className="mt-2 space-y-1.5">
+                        {r.counts.map((c) => (
+                          <li key={c.optionId} className="flex items-center justify-between text-sm">
+                            <span className={r.eliminatedIds.includes(c.optionId) ? "text-muted line-through" : "font-semibold"}>
+                              {c.text}
+                            </span>
+                            <span className="font-mono font-bold">
+                              {c.pct}% ({c.count})
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {original && (
               <p className="rounded-2xl border-2 border-dashed border-hairline bg-surface p-4 text-center text-sm text-muted">

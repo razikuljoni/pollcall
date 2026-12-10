@@ -1,10 +1,12 @@
-export type ChoiceType = "single" | "multi";
+export type ChoiceType = "single" | "multi" | "ranked";
 export type ResultsVisibility = "live" | "afterVote" | "afterClose" | "creator";
 export type PollStatus = "open" | "closed" | "reveal" | "tiebreak";
 
 export interface PollOption {
   id: string;
   text: string;
+  /** Optional validated https:// image URL for the option. */
+  imageUrl?: string;
   /** Name of the voter who suggested this option (if it came from a suggestion). */
   suggestedBy?: string;
   /** Avatar seed of the suggester. */

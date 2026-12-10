@@ -124,6 +124,17 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
     setSelection(myVote?.optionIds ?? []);
   }
 
+  const rankedOrder = useMemo(() => {
+    if (!poll || poll.choiceType !== "ranked") return [];
+    const valid = new Set(poll.options.map((o) => o.id));
+    const base = selection.filter((id) => valid.has(id));
+    const seen = new Set(base);
+    for (const opt of poll.options) {
+      if (!seen.has(opt.id)) base.push(opt.id);
+    }
+    return base;
+  }, [poll, selection]);
+
   if (!poll && loadingServer) {
     return (
       <div className="min-h-full">
@@ -183,13 +194,22 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
     }
   }
 
+  function moveRanked(index: number, dir: -1 | 1) {
+    const nextIdx = index + dir;
+    if (nextIdx < 0 || nextIdx >= rankedOrder.length) return;
+    const next = [...rankedOrder];
+    [next[index], next[nextIdx]] = [next[nextIdx], next[index]];
+    setSelection(next);
+  }
+
   async function submitVote() {
     if (!store.identity) return;
-    if (selection.length === 0) {
+    const payload = activePoll.choiceType === "ranked" ? rankedOrder : selection;
+    if (payload.length === 0) {
       setVoteStatus("Pick an option first.");
       return;
     }
-    const res = await castVoteOnServer(activePoll, store.identity, selection);
+    const res = await castVoteOnServer(activePoll, store.identity, payload);
     if (!res.ok) {
       setVoteStatus(res.error ?? "Could not cast vote.");
       return;
@@ -338,7 +358,7 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
           )}
         </div>
 
-        {!present && (
+        {!present && !embed && (
           <>
             {/* Voting */}
             {isOpen && (
@@ -354,20 +374,70 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
                       </p>
                       <IdentityFormLink />
                     </div>
-                    <div className="mt-4" role={poll.choiceType === "multi" ? "group" : "radiogroup"} aria-label="Choose an option">
-                      <OptionRows
-                        results={results}
-                        suggestedBy={suggestedByMap}
-                        myOptionIds={selection}
-                        onSelect={toggleSelect}
-                        selectable
-                        multi={poll.choiceType === "multi"}
-                      />
-                    </div>
+                    {poll.choiceType === "ranked" ? (
+                      <div className="mt-4 space-y-2" aria-label="Rank options from 1st to last">
+                        <p className="text-sm text-muted">Order your preferences from #1 (top) to last.</p>
+                        <ol className="divide-y divide-dashed divide-hairline rounded-xl border border-hairline">
+                          {rankedOrder.map((optId, idx) => {
+                            const opt = poll.options.find((o) => o.id === optId);
+                            if (!opt) return null;
+                            return (
+                              <li key={opt.id} className="flex items-center justify-between gap-3 px-3 py-3">
+                                <span className="flex min-w-0 items-center gap-3">
+                                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-extrabold text-paper">
+                                    #{idx + 1}
+                                  </span>
+                                  {opt.imageUrl && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={opt.imageUrl}
+                                      alt=""
+                                      className="h-9 w-9 shrink-0 rounded-lg border border-hairline object-cover"
+                                    />
+                                  )}
+                                  <span className="truncate font-semibold">{opt.text}</span>
+                                </span>
+                                <span className="flex shrink-0 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveRanked(idx, -1)}
+                                    disabled={idx === 0}
+                                    aria-label={`Move ${opt.text} up`}
+                                    className="rounded-full border-2 border-hairline bg-paper px-2.5 py-1 text-sm font-bold disabled:opacity-40"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveRanked(idx, 1)}
+                                    disabled={idx === rankedOrder.length - 1}
+                                    aria-label={`Move ${opt.text} down`}
+                                    className="rounded-full border-2 border-hairline bg-paper px-2.5 py-1 text-sm font-bold disabled:opacity-40"
+                                  >
+                                    ↓
+                                  </button>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    ) : (
+                      <div className="mt-4" role={poll.choiceType === "multi" ? "group" : "radiogroup"} aria-label="Choose an option">
+                        <OptionRows
+                          results={results}
+                          suggestedBy={suggestedByMap}
+                          myOptionIds={selection}
+                          onSelect={toggleSelect}
+                          selectable
+                          multi={poll.choiceType === "multi"}
+                        />
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={submitVote}
-                      disabled={selection.length === 0}
+                      disabled={poll.choiceType !== "ranked" && selection.length === 0}
                       className="mt-4 w-full rounded-full bg-teal px-6 py-3 font-display text-lg font-extrabold text-white shadow-[3px_3px_0_var(--ink)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {myVote ? "Update my vote" : "Cast my vote"}
