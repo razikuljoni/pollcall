@@ -138,6 +138,9 @@ test("short link works in a fresh incognito browser context and old UUID redirec
   await expect(page2).toHaveURL(new RegExp(`/p/${code}$`));
   await expect(page2.getByText("1 of your crew voted")).toBeVisible();
 
+  // Live SSE update: page1 sees the vote cast on page2 without reload
+  await expect(page1.getByText("1 of your crew voted")).toBeVisible({ timeout: 4000 });
+
   await ctx1.close();
   await ctx2.close();
 });

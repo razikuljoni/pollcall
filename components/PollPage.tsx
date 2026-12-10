@@ -21,7 +21,9 @@ import {
   reopenPollOnServer,
   resolveSuggestionOnServer,
   saveIdentity,
+  syncBundleToStore,
   useStore,
+  type ServerPollBundle,
 } from "@/lib/store";
 import {
   canSeeResults,
@@ -69,8 +71,31 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
     fetchPollFromServer(target).finally(() => {
       if (active) setLoadingServer(false);
     });
+
+    let stream: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      stream = new EventSource(`/api/polls/${encodeURIComponent(target)}/stream`);
+      stream.onmessage = (event) => {
+        try {
+          const bundle = JSON.parse(event.data) as ServerPollBundle;
+          syncBundleToStore(bundle);
+        } catch {
+          // Ignore malformed SSE frame.
+        }
+      };
+      stream.onerror = () => {
+        void fetchPollFromServer(target);
+      };
+    }
+
+    const fallbackTimer = window.setInterval(() => {
+      void fetchPollFromServer(target);
+    }, 5000);
+
     return () => {
       active = false;
+      stream?.close();
+      window.clearInterval(fallbackTimer);
     };
   }, [target, poll?.isSample]);
 
