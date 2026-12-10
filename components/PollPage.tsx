@@ -8,6 +8,7 @@ import { Avatar, AvatarStack } from "@/components/Avatar";
 import { IdentityForm } from "@/components/IdentityForm";
 import { LeaderCard } from "@/components/LeaderCard";
 import { OptionRows } from "@/components/OptionRows";
+import { QrCode } from "@/components/QrCode";
 import { ShareBar } from "@/components/ShareBar";
 import { SuggestionCard } from "@/components/SuggestionCard";
 import {
@@ -55,6 +56,7 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
   const params = useParams<{ id?: string; code?: string }>();
   const searchParams = useSearchParams();
   const present = searchParams.get("present") === "1";
+  const embed = searchParams.get("embed") === "1";
   const store = useStore();
   const target = codeOrId ?? params.code ?? params.id ?? "";
   const poll = store.polls.find((p) => p.code === target || p.id === target);
@@ -209,20 +211,35 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
 
   const basePath = pollPath(activePoll);
   const shareDisplay = activePoll.code ? `pollcall.vercel.app/p/${activePoll.code}` : `pollcall.vercel.app/poll/${activePoll.id.slice(0, 8)}`;
+  const presentJoinUrl =
+    typeof window !== "undefined" ? `${window.location.origin}${basePath}` : `https://${shareDisplay}`;
 
   const closeLabel = poll.status === "tiebreak" ? "Sudden-death round" : "Voting open";
 
   return (
     <div className="min-h-full">
-      {!present && <Header />}
+      {!present && !embed && <Header />}
       <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
         {present && (
-          <p className="mb-4 flex items-center justify-between text-sm">
-            <span className="font-bold">Present mode — live results</span>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-ink bg-surface p-4 shadow-[3px_3px_0_var(--ink)]">
+            <div className="flex items-center gap-4">
+              <QrCode value={presentJoinUrl} size={88} label="QR code to vote in this poll" />
+              <div>
+                <p className="text-sm font-bold">Present mode — live results</p>
+                {activePoll.code && (
+                  <p className="mt-1 text-sm text-muted">
+                    Join code:{" "}
+                    <span className="font-mono text-xl font-extrabold tracking-widest text-ink">
+                      {activePoll.code}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
             <Link href={basePath} className="font-bold text-teal-ink underline">
               Exit present mode
             </Link>
-          </p>
+          </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -456,36 +473,39 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
             )}
 
             {/* Share bar + owner tools */}
-            <div className="mt-6 space-y-2">
-              <ShareBar
-                sharePath={basePath}
-                displayPath={shareDisplay}
-                isOwner={isOwner}
-                isOpen={isOpen}
-                syncPending={poll.syncPending}
-                onEndVoting={() => void closePollOnServer(activePoll)}
-                onReopen={() => void reopenPollOnServer(activePoll)}
-                onRetrySync={() => void migrateLocalPollsToServer()}
-              />
-              {isOpen && (
-                <p className="text-center text-sm text-muted">
-                  Ending early isn’t final — you can reopen voting later if the crew changes its mind.
-                </p>
-              )}
-              <div className="flex flex-wrap justify-center gap-4 pt-2 text-sm font-semibold">
-                <Link href={`${basePath}?present=1`} className="text-teal-ink underline">
-                  Present mode
-                </Link>
-                {isOwner && isOpen && (
-                  <Link href={`${basePath}/edit`} className="text-teal-ink underline">
-                    Edit poll
-                  </Link>
+            {!embed && (
+              <div className="mt-6 space-y-2">
+                <ShareBar
+                  sharePath={basePath}
+                  displayPath={shareDisplay}
+                  code={activePoll.code}
+                  isOwner={isOwner}
+                  isOpen={isOpen}
+                  syncPending={poll.syncPending}
+                  onEndVoting={() => void closePollOnServer(activePoll)}
+                  onReopen={() => void reopenPollOnServer(activePoll)}
+                  onRetrySync={() => void migrateLocalPollsToServer()}
+                />
+                {isOpen && (
+                  <p className="text-center text-sm text-muted">
+                    Ending early isn’t final — you can reopen voting later if the crew changes its mind.
+                  </p>
                 )}
-                <Link href="/" className="text-teal-ink underline">
-                  All polls
-                </Link>
+                <div className="flex flex-wrap justify-center gap-4 pt-2 text-sm font-semibold">
+                  <Link href={`${basePath}?present=1`} className="text-teal-ink underline">
+                    Present mode
+                  </Link>
+                  {isOwner && isOpen && (
+                    <Link href={`${basePath}/edit`} className="text-teal-ink underline">
+                      Edit poll
+                    </Link>
+                  )}
+                  <Link href="/" className="text-teal-ink underline">
+                    All polls
+                  </Link>
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
       </main>
