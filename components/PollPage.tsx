@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Header } from "@/components/Header";
@@ -66,6 +66,16 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
   const [suggestionText, setSuggestionText] = useState("");
   const [voteStatus, setVoteStatus] = useState("");
   const [suggestStatus, setSuggestStatus] = useState("");
+  const host = useSyncExternalStore(
+    () => () => {},
+    () => window.location.host,
+    () => "",
+  );
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "",
+  );
 
   useEffect(() => {
     if (!target || target === "pizza-night" || poll?.isSample) return;
@@ -230,9 +240,8 @@ export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
   }
 
   const basePath = pollPath(activePoll);
-  const shareDisplay = activePoll.code ? `pollcall.vercel.app/p/${activePoll.code}` : `pollcall.vercel.app/poll/${activePoll.id.slice(0, 8)}`;
-  const presentJoinUrl =
-    typeof window !== "undefined" ? `${window.location.origin}${basePath}` : `https://${shareDisplay}`;
+  const shareDisplay = host ? `${host}${basePath}` : basePath;
+  const presentJoinUrl = origin ? `${origin}${basePath}` : basePath;
 
   const closeLabel = poll.status === "tiebreak" ? "Sudden-death round" : "Voting open";
 

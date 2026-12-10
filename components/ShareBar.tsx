@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { QrCode } from "./QrCode";
 
 interface ShareBarProps {
@@ -31,7 +31,12 @@ export function ShareBar({
   const [copiedEmbed, setCopiedEmbed] = useState(false);
   const [showMore, setShowMore] = useState(false);
 
-  const fullUrl = typeof window !== "undefined" ? `${window.location.origin}${sharePath}` : `https://${displayPath}`;
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => "",
+  );
+  const fullUrl = origin ? `${origin}${sharePath}` : sharePath;
   const embedSnippet = `<iframe src="${fullUrl}?embed=1" width="100%" height="560" style="border:0;border-radius:16px;" loading="lazy" title="PollCall poll"></iframe>`;
 
   async function copyLink() {
