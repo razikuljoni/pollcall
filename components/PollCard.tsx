@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Poll, Vote } from "@/lib/types";
+import { pollPath } from "@/lib/store";
 import { computeResults, getLeader, voterCount } from "@/lib/tally";
 import { formatCloseTime } from "@/lib/time";
 import { AvatarStack } from "./Avatar";
@@ -26,7 +27,7 @@ export function PollCard({ poll, votes }: PollCardProps) {
 
   return (
     <Link
-      href={`/poll/${poll.id}`}
+      href={pollPath(poll)}
       className="block rounded-2xl border-2 border-ink bg-surface p-5 shadow-[3px_3px_0_var(--ink)] transition-transform hover:-translate-y-0.5"
     >
       <div className="flex flex-wrap items-center gap-2">

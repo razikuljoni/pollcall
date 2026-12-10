@@ -11,13 +11,15 @@ import { OptionRows } from "@/components/OptionRows";
 import { ShareBar } from "@/components/ShareBar";
 import { SuggestionCard } from "@/components/SuggestionCard";
 import {
-  addSuggestion,
-  approveSuggestion,
-  castVote,
-  closePoll,
-  declineSuggestion,
+  addSuggestionOnServer,
+  castVoteOnServer,
+  closePollOnServer,
+  fetchPollFromServer,
   getMyVote,
-  reopenPoll,
+  migrateLocalPollsToServer,
+  pollPath,
+  reopenPollOnServer,
+  resolveSuggestionOnServer,
   saveIdentity,
   useStore,
 } from "@/lib/store";
@@ -47,17 +49,30 @@ function HighlightedQuestion({ question }: { question: string }) {
   return <>{question}</>;
 }
 
-export function PollPage() {
-  const params = useParams<{ id: string }>();
+export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
+  const params = useParams<{ id?: string; code?: string }>();
   const searchParams = useSearchParams();
   const present = searchParams.get("present") === "1";
   const store = useStore();
-  const pollId = params.id;
-  const poll = store.polls.find((p) => p.id === pollId);
+  const target = codeOrId ?? params.code ?? params.id ?? "";
+  const poll = store.polls.find((p) => p.code === target || p.id === target);
+  const pollId = poll?.id ?? target;
 
+  const [loadingServer, setLoadingServer] = useState(!poll && Boolean(target) && target !== "pizza-night");
   const [suggestionText, setSuggestionText] = useState("");
   const [voteStatus, setVoteStatus] = useState("");
   const [suggestStatus, setSuggestStatus] = useState("");
+
+  useEffect(() => {
+    if (!target || target === "pizza-night" || poll?.isSample) return;
+    let active = true;
+    fetchPollFromServer(target).finally(() => {
+      if (active) setLoadingServer(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [target, poll?.isSample]);
 
   const votes = useMemo(() => store.votes.filter((v) => v.pollId === pollId), [store.votes, pollId]);
   const suggestions = useMemo(
@@ -67,8 +82,8 @@ export function PollPage() {
 
   // Close automatically once the deadline passes.
   useEffect(() => {
-    if (poll && poll.status === "open" && isPast(poll.closesAt)) closePoll(poll.id);
-    if (poll && poll.status === "tiebreak" && isPast(poll.closesAt)) closePoll(poll.id);
+    if (poll && poll.status === "open" && isPast(poll.closesAt)) void closePollOnServer(poll);
+    if (poll && poll.status === "tiebreak" && isPast(poll.closesAt)) void closePollOnServer(poll);
   }, [poll]);
 
   // Pre-fill the selector from the voter's existing ballot (render-adjust pattern:
@@ -82,6 +97,17 @@ export function PollPage() {
     setSelection(myVote?.optionIds ?? []);
   }
 
+  if (!poll && loadingServer) {
+    return (
+      <div className="min-h-full">
+        <Header />
+        <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-10 text-center">
+          <h1 className="font-display text-2xl font-extrabold text-muted">Loading poll…</h1>
+        </main>
+      </div>
+    );
+  }
+
   if (!poll) {
     return (
       <div className="min-h-full">
@@ -92,7 +118,7 @@ export function PollPage() {
             This poll may have been deleted, or the link is from another browser — polls live in localStorage on the
             device that made them.
           </p>
-          <Link href="/" className="mt-6 inline-block rounded-full bg-leader px-6 py-3 font-bold text-white">
+          <Link href="/" className="mt-6 inline-block rounded-full bg-ink px-6 py-3 font-bold text-paper">
             Back to my polls
           </Link>
         </main>
@@ -130,23 +156,34 @@ export function PollPage() {
     }
   }
 
-  function submitVote() {
+  async function submitVote() {
     if (!store.identity) return;
     if (selection.length === 0) {
       setVoteStatus("Pick an option first.");
       return;
     }
-    castVote(pollId, store.identity, selection);
+    const res = await castVoteOnServer(activePoll, store.identity, selection);
+    if (!res.ok) {
+      setVoteStatus(res.error ?? "Could not cast vote.");
+      return;
+    }
     setVoteStatus(myVote ? "Vote updated." : "Vote counted — thanks!");
   }
 
-  function submitSuggestion(e: React.FormEvent) {
+  async function submitSuggestion(e: React.FormEvent) {
     e.preventDefault();
     if (!store.identity || suggestionText.trim().length === 0) return;
-    addSuggestion(pollId, suggestionText, store.identity);
+    const res = await addSuggestionOnServer(activePoll, suggestionText, store.identity);
+    if (!res.ok) {
+      setSuggestStatus(res.error ?? "Could not send suggestion.");
+      return;
+    }
     setSuggestionText("");
     setSuggestStatus("Suggestion sent to the creator.");
   }
+
+  const basePath = pollPath(activePoll);
+  const shareDisplay = activePoll.code ? `pollcall.vercel.app/p/${activePoll.code}` : `pollcall.vercel.app/poll/${activePoll.id.slice(0, 8)}`;
 
   const closeLabel = poll.status === "tiebreak" ? "Sudden-death round" : "Voting open";
 
@@ -157,7 +194,7 @@ export function PollPage() {
         {present && (
           <p className="mb-4 flex items-center justify-between text-sm">
             <span className="font-bold">Present mode — live results</span>
-            <Link href={`/poll/${poll.id}`} className="font-bold text-teal-ink underline">
+            <Link href={basePath} className="font-bold text-teal-ink underline">
               Exit present mode
             </Link>
           </p>
@@ -344,8 +381,8 @@ export function PollPage() {
                     key={s.id}
                     suggestion={s}
                     isOwner={isOwner}
-                    onApprove={approveSuggestion}
-                    onDecline={declineSuggestion}
+                    onApprove={(id) => void resolveSuggestionOnServer(activePoll, id, "approve")}
+                    onDecline={(id) => void resolveSuggestionOnServer(activePoll, id, "decline")}
                   />
                 ))}
                 {decidedSuggestions.map((s) => (
@@ -366,7 +403,7 @@ export function PollPage() {
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {isOwner && (
                     <Link
-                      href={`/poll/${poll.id}/reveal`}
+                      href={`${basePath}/reveal`}
                       className="rounded-full bg-leader px-5 py-2.5 font-bold text-white shadow-[2px_2px_0_var(--ink)] transition-transform hover:-translate-y-0.5"
                     >
                       {poll.status === "reveal" ? "See the reveal" : "Reveal the winner"}
@@ -374,7 +411,7 @@ export function PollPage() {
                   )}
                   {!isOwner && poll.status === "reveal" && (
                     <Link
-                      href={`/poll/${poll.id}/reveal`}
+                      href={`${basePath}/reveal`}
                       className="rounded-full bg-leader px-5 py-2.5 font-bold text-white shadow-[2px_2px_0_var(--ink)] transition-transform hover:-translate-y-0.5"
                     >
                       See the reveal
@@ -383,7 +420,7 @@ export function PollPage() {
                   {isOwner && (
                     <button
                       type="button"
-                      onClick={() => reopenPoll(poll.id)}
+                      onClick={() => void reopenPollOnServer(activePoll)}
                       className="rounded-full border-2 border-ink bg-surface px-5 py-2.5 font-bold transition-transform hover:-translate-y-0.5"
                     >
                       Reopen voting
@@ -396,12 +433,14 @@ export function PollPage() {
             {/* Share bar + owner tools */}
             <div className="mt-6 space-y-2">
               <ShareBar
-                pollId={poll.id}
-                displayPath={`pollcall.app/p/${poll.id.slice(0, 8)}`}
+                sharePath={basePath}
+                displayPath={shareDisplay}
                 isOwner={isOwner}
                 isOpen={isOpen}
-                onEndVoting={() => closePoll(poll.id)}
-                onReopen={() => reopenPoll(poll.id)}
+                syncPending={poll.syncPending}
+                onEndVoting={() => void closePollOnServer(activePoll)}
+                onReopen={() => void reopenPollOnServer(activePoll)}
+                onRetrySync={() => void migrateLocalPollsToServer()}
               />
               {isOpen && (
                 <p className="text-center text-sm text-muted">
@@ -409,11 +448,11 @@ export function PollPage() {
                 </p>
               )}
               <div className="flex flex-wrap justify-center gap-4 pt-2 text-sm font-semibold">
-                <Link href={`/poll/${poll.id}?present=1`} className="text-teal-ink underline">
+                <Link href={`${basePath}?present=1`} className="text-teal-ink underline">
                   Present mode
                 </Link>
                 {isOwner && isOpen && (
-                  <Link href={`/poll/${poll.id}/edit`} className="text-teal-ink underline">
+                  <Link href={`${basePath}/edit`} className="text-teal-ink underline">
                     Edit poll
                   </Link>
                 )}
