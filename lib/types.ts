@@ -1,10 +1,12 @@
-export type ChoiceType = "single" | "multi";
+export type ChoiceType = "single" | "multi" | "ranked";
 export type ResultsVisibility = "live" | "afterVote" | "afterClose" | "creator";
 export type PollStatus = "open" | "closed" | "reveal" | "tiebreak";
 
 export interface PollOption {
   id: string;
   text: string;
+  /** Optional validated https:// image URL for the option. */
+  imageUrl?: string;
   /** Name of the voter who suggested this option (if it came from a suggestion). */
   suggestedBy?: string;
   /** Avatar seed of the suggester. */
@@ -13,6 +15,8 @@ export interface PollOption {
 
 export interface Poll {
   id: string;
+  /** Short 6-character share code (base62 without lookalikes). */
+  code?: string;
   question: string;
   options: PollOption[];
   status: PollStatus;
@@ -25,6 +29,8 @@ export interface Poll {
   ownerId: string;
   /** True for the seeded sample poll — shown with a "Sample data" label. */
   isSample?: boolean;
+  /** True when a local poll failed to upload to the server during migration. */
+  syncPending?: boolean;
   /** When status is "tiebreak", the id of the poll this round settles. */
   tiebreakOf?: string;
   /** When status is "tiebreak", the option ids from the original poll in the runoff. */

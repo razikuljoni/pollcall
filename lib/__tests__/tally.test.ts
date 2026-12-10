@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   backersFor,
+  buildResultsCsv,
   canSeeResults,
+  computeInstantRunoff,
   computeResults,
   getLeader,
   getTiedLeaders,
   isTieAtTop,
+  isValidHttpsUrl,
   leaderMargin,
   tallyVotes,
   validatePollInput,
@@ -177,5 +180,78 @@ describe("validatePollInput", () => {
     const ten = Array.from({ length: 10 }, (_, i) => `Opt ${i}`);
     expect(validatePollInput("Q?", ten).options).toBeUndefined();
     expect(validatePollInput("Q?", [...ten, "Extra"]).options).toBeTruthy();
+  });
+});
+
+describe("ranked-choice IRV, image URLs, and CSV export", () => {
+  it("computes instant-runoff elimination across 3 options", () => {
+    const rankedPoll: Poll = {
+      id: "ranked-1",
+      question: "Best cuisine?",
+      options: [
+        { id: "a", text: "Tacos" },
+        { id: "b", text: "Ramen" },
+        { id: "c", text: "Pizza" },
+      ],
+      status: "closed",
+      closesAt: null,
+      choiceType: "ranked",
+      resultsVisibility: "live",
+      allowSuggestions: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      ownerId: "owner-1",
+    };
+    const votes: Vote[] = [
+      { pollId: "ranked-1", voterId: "v1", voterName: "Ada", avatarSeed: "Ada", optionIds: ["a", "b", "c"], updatedAt: "2026-01-01T00:01:00Z" },
+      { pollId: "ranked-1", voterId: "v2", voterName: "Bob", avatarSeed: "Bob", optionIds: ["a", "b", "c"], updatedAt: "2026-01-01T00:02:00Z" },
+      { pollId: "ranked-1", voterId: "v3", voterName: "Cat", avatarSeed: "Cat", optionIds: ["b", "c", "a"], updatedAt: "2026-01-01T00:03:00Z" },
+      { pollId: "ranked-1", voterId: "v4", voterName: "Dan", avatarSeed: "Dan", optionIds: ["b", "c", "a"], updatedAt: "2026-01-01T00:04:00Z" },
+      { pollId: "ranked-1", voterId: "v5", voterName: "Eve", avatarSeed: "Eve", optionIds: ["c", "b", "a"], updatedAt: "2026-01-01T00:05:00Z" },
+    ];
+    // Round 1: a=2, b=2, c=1 -> c eliminated, Eve's vote transfers to b -> Round 2: b=3 (60%), a=2
+    const irv = computeInstantRunoff(rankedPoll, votes);
+    expect(irv.rounds).toHaveLength(2);
+    expect(irv.rounds[0].eliminatedIds).toEqual(["c"]);
+    expect(irv.winnerId).toBe("b");
+    expect(getLeader(rankedPoll, votes)?.optionId).toBe("b");
+  });
+
+  it("validates https image URLs only", () => {
+    expect(isValidHttpsUrl("https://example.com/pic.png")).toBe(true);
+    expect(isValidHttpsUrl("http://example.com/pic.png")).toBe(false);
+    expect(isValidHttpsUrl("javascript:alert(1)")).toBe(false);
+    expect(isValidHttpsUrl("data:image/png;base64,AAA")).toBe(false);
+    expect(isValidHttpsUrl("")).toBe(false);
+  });
+
+  it("exports CSV with one row per ballot and no voter IDs", () => {
+    const p: Poll = {
+      id: "p1",
+      question: "Q",
+      options: [
+        { id: "o1", text: "Alpha" },
+        { id: "o2", text: "Beta, Jr." },
+      ],
+      status: "closed",
+      closesAt: null,
+      choiceType: "ranked",
+      resultsVisibility: "live",
+      allowSuggestions: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      ownerId: "owner",
+    };
+    const csv = buildResultsCsv(p, [
+      {
+        pollId: "p1",
+        voterId: "secret-voter-uuid",
+        voterName: "Ada",
+        avatarSeed: "Ada",
+        optionIds: ["o1", "o2"],
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    expect(csv).toContain("Voter,Options,Time");
+    expect(csv).toContain('Ada,"Alpha > Beta, Jr.",2026-01-01T00:00:00Z');
+    expect(csv).not.toContain("secret-voter-uuid");
   });
 });

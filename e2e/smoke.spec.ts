@@ -22,7 +22,7 @@ test("create → vote → results update → close → reveal → reopen", async
   await page.getByLabel("Option 2", { exact: true }).fill("Noodle bar");
   await page.getByRole("button", { name: "Create poll" }).click();
 
-  await expect(page).toHaveURL(/\/poll\//);
+  await expect(page).toHaveURL(/\/(p|poll)\//);
   await expect(page.getByRole("heading", { name: /Friday lunch/ })).toBeVisible();
 
   // Identity + vote
@@ -60,7 +60,7 @@ test("create → vote → results update → close → reveal → reopen", async
   await page.getByRole("button", { name: "Reopen voting" }).click();
   await expect(page.getByText("Still voting")).toBeVisible();
   await page.getByRole("link", { name: "Back to the poll" }).click();
-  await expect(page).toHaveURL(/\/poll\//);
+  await expect(page).toHaveURL(/\/(p|poll)\//);
   await expect(page.getByText("Voting open")).toBeVisible();
 });
 
@@ -85,9 +85,9 @@ test("tie at the top → sudden-death round", async ({ page }) => {
 
   await page.getByRole("button", { name: "End voting" }).click();
   await page.getByRole("link", { name: "Reveal the winner" }).click();
-  await expect(page.getByText("It’s a dead heat")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "It’s a dead heat" })).toBeVisible();
   await page.getByRole("button", { name: "Start sudden-death round" }).click();
-  await expect(page).toHaveURL(/\/poll\//);
+  await expect(page).toHaveURL(/\/(p|poll)\//);
   await expect(page.getByText("Sudden-death round", { exact: true }).first()).toBeVisible();
   // Scoped to <main>: Next 16 keeps visited pages in hidden offscreen trees,
   // so unscoped text locators can match the cached copy too.
@@ -103,6 +103,79 @@ test("present mode shows results without controls", async ({ page }) => {
 
 test("poll page is axe-clean at 360px", async ({ page }) => {
   await page.goto("/poll/pizza-night");
+  await expect(page.getByRole("heading", { name: /Pizza night/ })).toBeVisible();
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
+});
+
+test("short link works in a fresh incognito browser context and old UUID redirects", async ({ browser }) => {
+  const ctx1 = await browser.newContext();
+  const page1 = await ctx1.newPage();
+  await page1.goto("/new");
+  await page1.getByLabel("Question").fill("Cross-browser test: coffee or tea?");
+  await page1.getByLabel("Option 1", { exact: true }).fill("Coffee");
+  await page1.getByLabel("Option 2", { exact: true }).fill("Tea");
+  await page1.getByRole("button", { name: "Create poll" }).click();
+  await expect(page1).toHaveURL(/\/p\/[2-9A-HJ-NP-Za-km-z]{6}$/);
+  const shortUrl = page1.url();
+  const code = shortUrl.split("/p/")[1];
+  const pollRes = await page1.request.get(`/api/polls/${code}`);
+  expect(pollRes.ok()).toBe(true);
+  const { poll } = (await pollRes.json()) as { poll: { id: string } };
+
+  // Fresh incognito context (no localStorage) opens short link and votes
+  const ctx2 = await browser.newContext();
+  const page2 = await ctx2.newPage();
+  await page2.goto(shortUrl);
+  await expect(page2.getByRole("heading", { name: /Cross-browser test/ })).toBeVisible();
+  await setIdentity(page2, "Incognito Voter");
+  await page2.getByRole("radio", { name: /Coffee/ }).click();
+  await page2.getByRole("button", { name: "Cast my vote" }).click();
+  await expect(page2.getByText("Vote counted — thanks!")).toBeVisible();
+
+  // Old /poll/<uuid> link redirects to /p/<code>
+  await page2.goto(`/poll/${poll.id}`);
+  await expect(page2).toHaveURL(new RegExp(`/p/${code}$`));
+  await expect(page2.getByText("1 of your crew voted")).toBeVisible();
+
+  // Live SSE update: page1 sees the vote cast on page2 without reload
+  await expect(page1.getByText("1 of your crew voted")).toBeVisible({ timeout: 4000 });
+
+  // QR & Embed popover + join code on dashboard
+  await page1.getByRole("button", { name: "QR & Embed" }).click();
+  await expect(page1.getByText("Join code")).toBeVisible();
+  await expect(page1.getByAltText(new RegExp(`QR code to join poll ${code}`))).toBeVisible();
+  await expect(page1.getByText("<iframe")).toBeVisible();
+
+  await page2.goto("/");
+  await page2.getByLabel("Join with code").fill(code);
+  await page2.getByRole("button", { name: "Join poll" }).click();
+  await expect(page2).toHaveURL(new RegExp(`/p/${code}$`));
+
+  await ctx1.close();
+  await ctx2.close();
+});
+
+test("ranked-choice poll with image option and CSV export", async ({ page }) => {
+  await page.goto("/new");
+  await page.getByLabel("Question").fill("Ranked test: best snack?");
+  await page.getByLabel("Option 1", { exact: true }).fill("Pretzels");
+  await page.getByLabel("Option 1 image URL").fill("https://api.dicebear.com/9.x/adventurer/svg?seed=Pretzels");
+  await page.getByLabel("Option 2", { exact: true }).fill("Popcorn");
+  await page.getByRole("button", { name: "+ Add option" }).click();
+  await page.getByLabel("Option 3", { exact: true }).fill("Nachos");
+  await page.getByLabel(/Ranked choice/).check();
+  await page.getByRole("button", { name: "Create poll" }).click();
+
+  await expect(page).toHaveURL(/\/p\//);
+  await setIdentity(page, "Ranked Voter");
+  await page.getByRole("button", { name: "Move Popcorn up" }).click();
+  await page.getByRole("button", { name: "Cast my vote" }).click();
+  await expect(page.getByText("Vote counted — thanks!")).toBeVisible();
+
+  await page.getByRole("button", { name: "End voting" }).click();
+  await page.getByRole("link", { name: "Reveal the winner" }).click();
+  await expect(page).toHaveURL(/\/reveal$/);
+  await expect(page.getByText("Instant-runoff rounds")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download results (.csv)" })).toBeVisible();
 });

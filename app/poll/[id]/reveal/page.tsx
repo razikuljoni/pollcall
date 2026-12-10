@@ -1,19 +1,48 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { Avatar } from "@/components/Avatar";
 import { ShareCard } from "@/components/ShareCard";
-import { backersFor, computeResults, getLeader, getTiedLeaders, isTieAtTop, voterCount } from "@/lib/tally";
-import { reopenPoll, startTiebreak, updatePoll, useStore } from "@/lib/store";
+import {
+  backersFor,
+  buildResultsCsv,
+  computeInstantRunoff,
+  computeResults,
+  getLeader,
+  getTiedLeaders,
+  isTieAtTop,
+  voterCount,
+} from "@/lib/tally";
+import {
+  fetchPollFromServer,
+  pollPath,
+  reopenPollOnServer,
+  startTiebreakOnServer,
+  updatePollOnServer,
+  useStore,
+} from "@/lib/store";
 
 function RevealPageInner() {
-  const params = useParams<{ id: string }>();
+  const params = useParams<{ id?: string; code?: string }>();
   const router = useRouter();
   const store = useStore();
-  const poll = store.polls.find((p) => p.id === params.id);
+  const target = params.code ?? params.id ?? "";
+  const poll = store.polls.find((p) => p.code === target || p.id === target);
+  const [loading, setLoading] = useState(!poll && Boolean(target));
+
+  useEffect(() => {
+    if (!target || poll?.isSample) return;
+    let active = true;
+    fetchPollFromServer(target).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [target, poll?.isSample]);
 
   const votes = poll ? store.votes.filter((v) => v.pollId === poll.id) : [];
   const results = poll ? computeResults(poll, votes) : [];
@@ -22,13 +51,37 @@ function RevealPageInner() {
   const tie = poll ? isTieAtTop(poll, votes) : false;
   const tied = poll ? getTiedLeaders(poll, votes) : [];
   const backers = poll && leader ? backersFor(poll, votes, leader.optionId) : [];
+  const irv = poll && poll.choiceType === "ranked" ? computeInstantRunoff(poll, votes) : null;
+
+  function downloadCsv() {
+    if (!poll) return;
+    const csv = buildResultsCsv(poll, votes);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pollcall-results-${poll.code ?? poll.id}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   // Visiting the reveal as the owner settles the poll — except on a tie, which needs a runoff first.
   useEffect(() => {
     if (poll && poll.status === "closed" && !tie && total > 0) {
-      updatePoll(poll.id, { status: "reveal" });
+      void updatePollOnServer(poll, { status: "reveal" });
     }
   }, [poll?.status, tie, total]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!poll && loading) {
+    return (
+      <div className="min-h-full">
+        <Header />
+        <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-10 text-center">
+          <p className="text-muted">Loading reveal…</p>
+        </main>
+      </div>
+    );
+  }
 
   if (!poll) {
     return (
@@ -49,10 +102,12 @@ function RevealPageInner() {
   // Narrowed alias: TS does not carry the `!poll` guard into closures.
   const activePoll = poll;
 
-  function runTiebreak() {
-    const round = startTiebreak(activePoll, tied.map((t) => t.optionId));
-    router.push(`/poll/${round.id}`);
+  async function runTiebreak() {
+    const round = await startTiebreakOnServer(activePoll, tied.map((t) => t.optionId));
+    router.push(pollPath(round));
   }
+
+  const basePath = pollPath(activePoll);
 
   return (
     <div className="min-h-full">
@@ -62,7 +117,7 @@ function RevealPageInner() {
           <section className="rounded-2xl border-2 border-ink bg-surface p-6 text-center shadow-[3px_3px_0_var(--ink)]">
             <h1 className="font-display text-3xl font-extrabold">Still voting</h1>
             <p className="mt-2 text-muted">This poll hasn’t closed yet — the reveal happens once voting ends.</p>
-            <Link href={`/poll/${poll.id}`} className="mt-6 inline-block rounded-full bg-leader px-6 py-3 font-bold text-white">
+            <Link href={basePath} className="mt-6 inline-block rounded-full bg-leader px-6 py-3 font-bold text-white">
               Back to the poll
             </Link>
           </section>
@@ -73,14 +128,14 @@ function RevealPageInner() {
             {isOwner && (
               <button
                 type="button"
-                onClick={() => reopenPoll(poll.id)}
+                onClick={() => void reopenPollOnServer(activePoll)}
                 className="mt-6 rounded-full bg-teal px-6 py-3 font-bold text-white shadow-[2px_2px_0_var(--ink)]"
               >
                 Reopen voting
               </button>
             )}
             <p className="mt-4">
-              <Link href={`/poll/${poll.id}`} className="font-bold text-teal-ink underline">
+              <Link href={basePath} className="font-bold text-teal-ink underline">
                 Back to the poll
               </Link>
             </p>
@@ -120,7 +175,7 @@ function RevealPageInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => reopenPoll(poll.id)}
+                  onClick={() => void reopenPollOnServer(activePoll)}
                   className="mt-3 w-full rounded-full border-2 border-ink bg-surface px-6 py-3 font-bold transition-transform hover:-translate-y-0.5"
                 >
                   Reopen voting instead
@@ -132,7 +187,7 @@ function RevealPageInner() {
               </p>
             )}
             <p className="text-center">
-              <Link href={`/poll/${poll.id}`} className="font-bold text-teal-ink underline">
+              <Link href={basePath} className="font-bold text-teal-ink underline">
                 Back to the poll
               </Link>
             </p>
@@ -167,12 +222,50 @@ function RevealPageInner() {
               <div className="mt-5">
                 <ShareCard question={poll.question} winnerText={leader.text} results={results} total={total} />
               </div>
+              {isOwner && total > 0 && (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={downloadCsv}
+                    className="rounded-full border-2 border-ink bg-paper px-4 py-2 text-sm font-bold transition-transform hover:-translate-y-0.5"
+                  >
+                    Download results (.csv)
+                  </button>
+                </div>
+              )}
             </div>
+
+            {irv && irv.rounds.length > 0 && (
+              <div className="rounded-2xl border-2 border-ink bg-surface p-6 shadow-[3px_3px_0_var(--ink)]">
+                <h2 className="font-display text-xl font-extrabold">Instant-runoff rounds</h2>
+                <div className="mt-4 space-y-4">
+                  {irv.rounds.map((r) => (
+                    <div key={r.round} className="rounded-xl border border-hairline bg-paper p-4">
+                      <p className="text-xs font-bold uppercase tracking-wider text-muted">
+                        Round {r.round} · {r.activeBallots} active {r.activeBallots === 1 ? "ballot" : "ballots"}
+                      </p>
+                      <ul className="mt-2 space-y-1.5">
+                        {r.counts.map((c) => (
+                          <li key={c.optionId} className="flex items-center justify-between text-sm">
+                            <span className={r.eliminatedIds.includes(c.optionId) ? "text-muted line-through" : "font-semibold"}>
+                              {c.text}
+                            </span>
+                            <span className="font-mono font-bold">
+                              {c.pct}% ({c.count})
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {original && (
               <p className="rounded-2xl border-2 border-dashed border-hairline bg-surface p-4 text-center text-sm text-muted">
                 Sudden-death winner for{" "}
-                <Link href={`/poll/${original.id}`} className="font-bold text-teal-ink underline">
+                <Link href={pollPath(original)} className="font-bold text-teal-ink underline">
                   {original.question}
                 </Link>
               </p>
@@ -182,13 +275,13 @@ function RevealPageInner() {
               {isOwner && (
                 <button
                   type="button"
-                  onClick={() => reopenPoll(poll.id)}
+                  onClick={() => void reopenPollOnServer(activePoll)}
                   className="rounded-full border-2 border-ink bg-surface px-5 py-2.5 font-bold transition-transform hover:-translate-y-0.5"
                 >
                   Reopen voting
                 </button>
               )}
-              <Link href={`/poll/${poll.id}`} className="rounded-full border-2 border-ink bg-surface px-5 py-2.5 font-bold transition-transform hover:-translate-y-0.5">
+              <Link href={basePath} className="rounded-full border-2 border-ink bg-surface px-5 py-2.5 font-bold transition-transform hover:-translate-y-0.5">
                 Back to the poll
               </Link>
               <Link href="/" className="rounded-full bg-ink px-5 py-2.5 font-bold text-paper transition-transform hover:-translate-y-0.5">

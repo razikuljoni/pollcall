@@ -284,3 +284,237 @@ export function resetToSeed() {
   const seeded = buildSeedData(ownerId);
   persist(seeded);
 }
+
+// --- Server Sync (shared polls & short links) ---
+
+export interface ServerPollBundle {
+  poll: Poll;
+  votes: Vote[];
+  suggestions: Suggestion[];
+}
+
+export function pollPath(poll: Pick<Poll, "id" | "code">): string {
+  return poll.code ? `/p/${poll.code}` : `/poll/${poll.id}`;
+}
+
+export function syncBundleToStore(bundle: ServerPollBundle) {
+  update((d) => {
+    const exists = d.polls.some((p) => p.id === bundle.poll.id);
+    const polls = exists
+      ? d.polls.map((p) => (p.id === bundle.poll.id ? { ...bundle.poll, syncPending: false } : p))
+      : [{ ...bundle.poll, syncPending: false }, ...d.polls];
+    const votes = [
+      ...d.votes.filter((v) => v.pollId !== bundle.poll.id),
+      ...bundle.votes,
+    ];
+    const suggestions = [
+      ...d.suggestions.filter((s) => s.pollId !== bundle.poll.id),
+      ...bundle.suggestions,
+    ];
+    return { ...d, polls, votes, suggestions };
+  });
+}
+
+export async function fetchPollFromServer(codeOrId: string): Promise<ServerPollBundle | null> {
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(codeOrId)}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const bundle = (await res.json()) as ServerPollBundle;
+    syncBundleToStore(bundle);
+    return bundle;
+  } catch {
+    return null;
+  }
+}
+
+export async function createPollOnServer(
+  input: Omit<Poll, "id" | "createdAt" | "ownerId" | "code">,
+): Promise<Poll> {
+  const store = getStore();
+  try {
+    const res = await fetch("/api/polls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, ownerId: store.ownerId }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { bundle: ServerPollBundle };
+      syncBundleToStore(data.bundle);
+      return data.bundle.poll;
+    }
+  } catch {
+    // Fall back to local-only poll with syncPending flag.
+  }
+  return createPoll({ ...input, syncPending: true });
+}
+
+export async function updatePollOnServer(poll: Poll, patch: Partial<Poll>): Promise<boolean> {
+  updatePoll(poll.id, patch);
+  if (poll.isSample) return true;
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(poll.code ?? poll.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return false;
+    const bundle = (await res.json()) as ServerPollBundle;
+    syncBundleToStore(bundle);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function castVoteOnServer(
+  poll: Poll,
+  voter: Identity,
+  optionIds: string[],
+): Promise<{ ok: boolean; error?: string }> {
+  if (poll.isSample) {
+    castVote(poll.id, voter, optionIds);
+    return { ok: true };
+  }
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(poll.code ?? poll.id)}/votes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        voterId: voter.id,
+        voterName: voter.name,
+        avatarSeed: voter.avatarSeed,
+        optionIds,
+      }),
+    });
+    const data = (await res.json()) as ServerPollBundle & { error?: string };
+    if (!res.ok) return { ok: false, error: data.error ?? "Could not cast vote." };
+    syncBundleToStore(data);
+    return { ok: true };
+  } catch {
+    castVote(poll.id, voter, optionIds);
+    return { ok: true };
+  }
+}
+
+export async function addSuggestionOnServer(
+  poll: Poll,
+  text: string,
+  by: Identity,
+): Promise<{ ok: boolean; error?: string }> {
+  if (poll.isSample) {
+    addSuggestion(poll.id, text, by);
+    return { ok: true };
+  }
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(poll.code ?? poll.id)}/suggestions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, suggestedBy: by.name, avatarSeed: by.avatarSeed }),
+    });
+    const data = (await res.json()) as ServerPollBundle & { error?: string };
+    if (!res.ok) return { ok: false, error: data.error ?? "Could not send suggestion." };
+    syncBundleToStore(data);
+    return { ok: true };
+  } catch {
+    addSuggestion(poll.id, text, by);
+    return { ok: true };
+  }
+}
+
+export async function resolveSuggestionOnServer(
+  poll: Poll,
+  suggestionId: string,
+  action: "approve" | "decline",
+): Promise<boolean> {
+  if (poll.isSample) {
+    if (action === "approve") approveSuggestion(suggestionId);
+    else declineSuggestion(suggestionId);
+    return true;
+  }
+  try {
+    const res = await fetch(
+      `/api/polls/${encodeURIComponent(poll.code ?? poll.id)}/suggestions/${encodeURIComponent(suggestionId)}/${action}`,
+      { method: "POST" },
+    );
+    if (!res.ok) return false;
+    const bundle = (await res.json()) as ServerPollBundle;
+    syncBundleToStore(bundle);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function closePollOnServer(poll: Poll): Promise<boolean> {
+  closePoll(poll.id);
+  if (poll.isSample) return true;
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(poll.code ?? poll.id)}/close`, { method: "POST" });
+    if (!res.ok) return false;
+    const bundle = (await res.json()) as ServerPollBundle;
+    syncBundleToStore(bundle);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function reopenPollOnServer(poll: Poll): Promise<boolean> {
+  reopenPoll(poll.id);
+  if (poll.isSample) return true;
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(poll.code ?? poll.id)}/reopen`, { method: "POST" });
+    if (!res.ok) return false;
+    const bundle = (await res.json()) as ServerPollBundle;
+    syncBundleToStore(bundle);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function startTiebreakOnServer(original: Poll, tiedOptionIds: string[]): Promise<Poll> {
+  if (original.isSample) return startTiebreak(original, tiedOptionIds);
+  try {
+    const res = await fetch(`/api/polls/${encodeURIComponent(original.code ?? original.id)}/tiebreak`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tiedOptionIds }),
+    });
+    if (res.ok) {
+      const bundle = (await res.json()) as ServerPollBundle;
+      syncBundleToStore(bundle);
+      return bundle.poll;
+    }
+  } catch {
+    // Fallback to local tiebreak
+  }
+  return startTiebreak(original, tiedOptionIds);
+}
+
+let migrationStarted = false;
+export async function migrateLocalPollsToServer(): Promise<void> {
+  if (!isBrowser() || migrationStarted) return;
+  migrationStarted = true;
+  const store = getStore();
+  const candidates = store.polls.filter((p) => !p.isSample && !p.code);
+  for (const poll of candidates) {
+    try {
+      const votes = store.votes.filter((v) => v.pollId === poll.id);
+      const suggestions = store.suggestions.filter((s) => s.pollId === poll.id);
+      const res = await fetch("/api/polls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...poll, votes, suggestions }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { bundle: ServerPollBundle };
+        syncBundleToStore(data.bundle);
+      } else {
+        updatePoll(poll.id, { syncPending: true });
+      }
+    } catch {
+      updatePoll(poll.id, { syncPending: true });
+    }
+  }
+}

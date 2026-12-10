@@ -8,18 +8,23 @@ import { Avatar, AvatarStack } from "@/components/Avatar";
 import { IdentityForm } from "@/components/IdentityForm";
 import { LeaderCard } from "@/components/LeaderCard";
 import { OptionRows } from "@/components/OptionRows";
+import { QrCode } from "@/components/QrCode";
 import { ShareBar } from "@/components/ShareBar";
 import { SuggestionCard } from "@/components/SuggestionCard";
 import {
-  addSuggestion,
-  approveSuggestion,
-  castVote,
-  closePoll,
-  declineSuggestion,
+  addSuggestionOnServer,
+  castVoteOnServer,
+  closePollOnServer,
+  fetchPollFromServer,
   getMyVote,
-  reopenPoll,
+  migrateLocalPollsToServer,
+  pollPath,
+  reopenPollOnServer,
+  resolveSuggestionOnServer,
   saveIdentity,
+  syncBundleToStore,
   useStore,
+  type ServerPollBundle,
 } from "@/lib/store";
 import {
   canSeeResults,
@@ -47,17 +52,54 @@ function HighlightedQuestion({ question }: { question: string }) {
   return <>{question}</>;
 }
 
-export function PollPage() {
-  const params = useParams<{ id: string }>();
+export function PollPage({ codeOrId }: { codeOrId?: string } = {}) {
+  const params = useParams<{ id?: string; code?: string }>();
   const searchParams = useSearchParams();
   const present = searchParams.get("present") === "1";
+  const embed = searchParams.get("embed") === "1";
   const store = useStore();
-  const pollId = params.id;
-  const poll = store.polls.find((p) => p.id === pollId);
+  const target = codeOrId ?? params.code ?? params.id ?? "";
+  const poll = store.polls.find((p) => p.code === target || p.id === target);
+  const pollId = poll?.id ?? target;
 
+  const [loadingServer, setLoadingServer] = useState(!poll && Boolean(target) && target !== "pizza-night");
   const [suggestionText, setSuggestionText] = useState("");
   const [voteStatus, setVoteStatus] = useState("");
   const [suggestStatus, setSuggestStatus] = useState("");
+
+  useEffect(() => {
+    if (!target || target === "pizza-night" || poll?.isSample) return;
+    let active = true;
+    fetchPollFromServer(target).finally(() => {
+      if (active) setLoadingServer(false);
+    });
+
+    let stream: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      stream = new EventSource(`/api/polls/${encodeURIComponent(target)}/stream`);
+      stream.onmessage = (event) => {
+        try {
+          const bundle = JSON.parse(event.data) as ServerPollBundle;
+          syncBundleToStore(bundle);
+        } catch {
+          // Ignore malformed SSE frame.
+        }
+      };
+      stream.onerror = () => {
+        void fetchPollFromServer(target);
+      };
+    }
+
+    const fallbackTimer = window.setInterval(() => {
+      void fetchPollFromServer(target);
+    }, 5000);
+
+    return () => {
+      active = false;
+      stream?.close();
+      window.clearInterval(fallbackTimer);
+    };
+  }, [target, poll?.isSample]);
 
   const votes = useMemo(() => store.votes.filter((v) => v.pollId === pollId), [store.votes, pollId]);
   const suggestions = useMemo(
@@ -67,8 +109,8 @@ export function PollPage() {
 
   // Close automatically once the deadline passes.
   useEffect(() => {
-    if (poll && poll.status === "open" && isPast(poll.closesAt)) closePoll(poll.id);
-    if (poll && poll.status === "tiebreak" && isPast(poll.closesAt)) closePoll(poll.id);
+    if (poll && poll.status === "open" && isPast(poll.closesAt)) void closePollOnServer(poll);
+    if (poll && poll.status === "tiebreak" && isPast(poll.closesAt)) void closePollOnServer(poll);
   }, [poll]);
 
   // Pre-fill the selector from the voter's existing ballot (render-adjust pattern:
@@ -82,6 +124,28 @@ export function PollPage() {
     setSelection(myVote?.optionIds ?? []);
   }
 
+  const rankedOrder = useMemo(() => {
+    if (!poll || poll.choiceType !== "ranked") return [];
+    const valid = new Set(poll.options.map((o) => o.id));
+    const base = selection.filter((id) => valid.has(id));
+    const seen = new Set(base);
+    for (const opt of poll.options) {
+      if (!seen.has(opt.id)) base.push(opt.id);
+    }
+    return base;
+  }, [poll, selection]);
+
+  if (!poll && loadingServer) {
+    return (
+      <div className="min-h-full">
+        <Header />
+        <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-10 text-center">
+          <h1 className="font-display text-2xl font-extrabold text-muted">Loading poll…</h1>
+        </main>
+      </div>
+    );
+  }
+
   if (!poll) {
     return (
       <div className="min-h-full">
@@ -92,7 +156,7 @@ export function PollPage() {
             This poll may have been deleted, or the link is from another browser — polls live in localStorage on the
             device that made them.
           </p>
-          <Link href="/" className="mt-6 inline-block rounded-full bg-leader px-6 py-3 font-bold text-white">
+          <Link href="/" className="mt-6 inline-block rounded-full bg-ink px-6 py-3 font-bold text-paper">
             Back to my polls
           </Link>
         </main>
@@ -130,37 +194,72 @@ export function PollPage() {
     }
   }
 
-  function submitVote() {
+  function moveRanked(index: number, dir: -1 | 1) {
+    const nextIdx = index + dir;
+    if (nextIdx < 0 || nextIdx >= rankedOrder.length) return;
+    const next = [...rankedOrder];
+    [next[index], next[nextIdx]] = [next[nextIdx], next[index]];
+    setSelection(next);
+  }
+
+  async function submitVote() {
     if (!store.identity) return;
-    if (selection.length === 0) {
+    const payload = activePoll.choiceType === "ranked" ? rankedOrder : selection;
+    if (payload.length === 0) {
       setVoteStatus("Pick an option first.");
       return;
     }
-    castVote(pollId, store.identity, selection);
+    const res = await castVoteOnServer(activePoll, store.identity, payload);
+    if (!res.ok) {
+      setVoteStatus(res.error ?? "Could not cast vote.");
+      return;
+    }
     setVoteStatus(myVote ? "Vote updated." : "Vote counted — thanks!");
   }
 
-  function submitSuggestion(e: React.FormEvent) {
+  async function submitSuggestion(e: React.FormEvent) {
     e.preventDefault();
     if (!store.identity || suggestionText.trim().length === 0) return;
-    addSuggestion(pollId, suggestionText, store.identity);
+    const res = await addSuggestionOnServer(activePoll, suggestionText, store.identity);
+    if (!res.ok) {
+      setSuggestStatus(res.error ?? "Could not send suggestion.");
+      return;
+    }
     setSuggestionText("");
     setSuggestStatus("Suggestion sent to the creator.");
   }
+
+  const basePath = pollPath(activePoll);
+  const shareDisplay = activePoll.code ? `pollcall.vercel.app/p/${activePoll.code}` : `pollcall.vercel.app/poll/${activePoll.id.slice(0, 8)}`;
+  const presentJoinUrl =
+    typeof window !== "undefined" ? `${window.location.origin}${basePath}` : `https://${shareDisplay}`;
 
   const closeLabel = poll.status === "tiebreak" ? "Sudden-death round" : "Voting open";
 
   return (
     <div className="min-h-full">
-      {!present && <Header />}
+      {!present && !embed && <Header />}
       <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
         {present && (
-          <p className="mb-4 flex items-center justify-between text-sm">
-            <span className="font-bold">Present mode — live results</span>
-            <Link href={`/poll/${poll.id}`} className="font-bold text-teal-ink underline">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-ink bg-surface p-4 shadow-[3px_3px_0_var(--ink)]">
+            <div className="flex items-center gap-4">
+              <QrCode value={presentJoinUrl} size={88} label="QR code to vote in this poll" />
+              <div>
+                <p className="text-sm font-bold">Present mode — live results</p>
+                {activePoll.code && (
+                  <p className="mt-1 text-sm text-muted">
+                    Join code:{" "}
+                    <span className="font-mono text-xl font-extrabold tracking-widest text-ink">
+                      {activePoll.code}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+            <Link href={basePath} className="font-bold text-teal-ink underline">
               Exit present mode
             </Link>
-          </p>
+          </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -259,7 +358,7 @@ export function PollPage() {
           )}
         </div>
 
-        {!present && (
+        {!present && !embed && (
           <>
             {/* Voting */}
             {isOpen && (
@@ -275,20 +374,70 @@ export function PollPage() {
                       </p>
                       <IdentityFormLink />
                     </div>
-                    <div className="mt-4" role={poll.choiceType === "multi" ? "group" : "radiogroup"} aria-label="Choose an option">
-                      <OptionRows
-                        results={results}
-                        suggestedBy={suggestedByMap}
-                        myOptionIds={selection}
-                        onSelect={toggleSelect}
-                        selectable
-                        multi={poll.choiceType === "multi"}
-                      />
-                    </div>
+                    {poll.choiceType === "ranked" ? (
+                      <div className="mt-4 space-y-2" aria-label="Rank options from 1st to last">
+                        <p className="text-sm text-muted">Order your preferences from #1 (top) to last.</p>
+                        <ol className="divide-y divide-dashed divide-hairline rounded-xl border border-hairline">
+                          {rankedOrder.map((optId, idx) => {
+                            const opt = poll.options.find((o) => o.id === optId);
+                            if (!opt) return null;
+                            return (
+                              <li key={opt.id} className="flex items-center justify-between gap-3 px-3 py-3">
+                                <span className="flex min-w-0 items-center gap-3">
+                                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-extrabold text-paper">
+                                    #{idx + 1}
+                                  </span>
+                                  {opt.imageUrl && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={opt.imageUrl}
+                                      alt=""
+                                      className="h-9 w-9 shrink-0 rounded-lg border border-hairline object-cover"
+                                    />
+                                  )}
+                                  <span className="truncate font-semibold">{opt.text}</span>
+                                </span>
+                                <span className="flex shrink-0 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveRanked(idx, -1)}
+                                    disabled={idx === 0}
+                                    aria-label={`Move ${opt.text} up`}
+                                    className="rounded-full border-2 border-hairline bg-paper px-2.5 py-1 text-sm font-bold disabled:opacity-40"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveRanked(idx, 1)}
+                                    disabled={idx === rankedOrder.length - 1}
+                                    aria-label={`Move ${opt.text} down`}
+                                    className="rounded-full border-2 border-hairline bg-paper px-2.5 py-1 text-sm font-bold disabled:opacity-40"
+                                  >
+                                    ↓
+                                  </button>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      </div>
+                    ) : (
+                      <div className="mt-4" role={poll.choiceType === "multi" ? "group" : "radiogroup"} aria-label="Choose an option">
+                        <OptionRows
+                          results={results}
+                          suggestedBy={suggestedByMap}
+                          myOptionIds={selection}
+                          onSelect={toggleSelect}
+                          selectable
+                          multi={poll.choiceType === "multi"}
+                        />
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={submitVote}
-                      disabled={selection.length === 0}
+                      disabled={poll.choiceType !== "ranked" && selection.length === 0}
                       className="mt-4 w-full rounded-full bg-teal px-6 py-3 font-display text-lg font-extrabold text-white shadow-[3px_3px_0_var(--ink)] transition-transform hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {myVote ? "Update my vote" : "Cast my vote"}
@@ -344,8 +493,8 @@ export function PollPage() {
                     key={s.id}
                     suggestion={s}
                     isOwner={isOwner}
-                    onApprove={approveSuggestion}
-                    onDecline={declineSuggestion}
+                    onApprove={(id) => void resolveSuggestionOnServer(activePoll, id, "approve")}
+                    onDecline={(id) => void resolveSuggestionOnServer(activePoll, id, "decline")}
                   />
                 ))}
                 {decidedSuggestions.map((s) => (
@@ -366,7 +515,7 @@ export function PollPage() {
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {isOwner && (
                     <Link
-                      href={`/poll/${poll.id}/reveal`}
+                      href={`${basePath}/reveal`}
                       className="rounded-full bg-leader px-5 py-2.5 font-bold text-white shadow-[2px_2px_0_var(--ink)] transition-transform hover:-translate-y-0.5"
                     >
                       {poll.status === "reveal" ? "See the reveal" : "Reveal the winner"}
@@ -374,7 +523,7 @@ export function PollPage() {
                   )}
                   {!isOwner && poll.status === "reveal" && (
                     <Link
-                      href={`/poll/${poll.id}/reveal`}
+                      href={`${basePath}/reveal`}
                       className="rounded-full bg-leader px-5 py-2.5 font-bold text-white shadow-[2px_2px_0_var(--ink)] transition-transform hover:-translate-y-0.5"
                     >
                       See the reveal
@@ -383,7 +532,7 @@ export function PollPage() {
                   {isOwner && (
                     <button
                       type="button"
-                      onClick={() => reopenPoll(poll.id)}
+                      onClick={() => void reopenPollOnServer(activePoll)}
                       className="rounded-full border-2 border-ink bg-surface px-5 py-2.5 font-bold transition-transform hover:-translate-y-0.5"
                     >
                       Reopen voting
@@ -394,34 +543,39 @@ export function PollPage() {
             )}
 
             {/* Share bar + owner tools */}
-            <div className="mt-6 space-y-2">
-              <ShareBar
-                pollId={poll.id}
-                displayPath={`pollcall.app/p/${poll.id.slice(0, 8)}`}
-                isOwner={isOwner}
-                isOpen={isOpen}
-                onEndVoting={() => closePoll(poll.id)}
-                onReopen={() => reopenPoll(poll.id)}
-              />
-              {isOpen && (
-                <p className="text-center text-sm text-muted">
-                  Ending early isn’t final — you can reopen voting later if the crew changes its mind.
-                </p>
-              )}
-              <div className="flex flex-wrap justify-center gap-4 pt-2 text-sm font-semibold">
-                <Link href={`/poll/${poll.id}?present=1`} className="text-teal-ink underline">
-                  Present mode
-                </Link>
-                {isOwner && isOpen && (
-                  <Link href={`/poll/${poll.id}/edit`} className="text-teal-ink underline">
-                    Edit poll
-                  </Link>
+            {!embed && (
+              <div className="mt-6 space-y-2">
+                <ShareBar
+                  sharePath={basePath}
+                  displayPath={shareDisplay}
+                  code={activePoll.code}
+                  isOwner={isOwner}
+                  isOpen={isOpen}
+                  syncPending={poll.syncPending}
+                  onEndVoting={() => void closePollOnServer(activePoll)}
+                  onReopen={() => void reopenPollOnServer(activePoll)}
+                  onRetrySync={() => void migrateLocalPollsToServer()}
+                />
+                {isOpen && (
+                  <p className="text-center text-sm text-muted">
+                    Ending early isn’t final — you can reopen voting later if the crew changes its mind.
+                  </p>
                 )}
-                <Link href="/" className="text-teal-ink underline">
-                  All polls
-                </Link>
+                <div className="flex flex-wrap justify-center gap-4 pt-2 text-sm font-semibold">
+                  <Link href={`${basePath}?present=1`} className="text-teal-ink underline">
+                    Present mode
+                  </Link>
+                  {isOwner && isOpen && (
+                    <Link href={`${basePath}/edit`} className="text-teal-ink underline">
+                      Edit poll
+                    </Link>
+                  )}
+                  <Link href="/" className="text-teal-ink underline">
+                    All polls
+                  </Link>
+                </div>
               </div>
-            </div>
+            )}
           </>
         )}
       </main>

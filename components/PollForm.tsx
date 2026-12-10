@@ -4,11 +4,12 @@ import { useState } from "react";
 import type { ChoiceType, Poll, ResultsVisibility } from "@/lib/types";
 import { CLOSING_PRESETS, presetToClosesAt, toLocalInputValue, type ClosingPreset } from "@/lib/time";
 import { TEMPLATES, type PollTemplate } from "@/lib/templates";
-import { validatePollInput } from "@/lib/tally";
+import { isValidHttpsUrl, validatePollInput } from "@/lib/tally";
 
 export interface PollFormValues {
   question: string;
   options: string[];
+  optionImages?: string[];
   closesAt: string | null;
   choiceType: ChoiceType;
   resultsVisibility: ResultsVisibility;
@@ -26,6 +27,9 @@ interface PollFormProps {
 export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true }: PollFormProps) {
   const [question, setQuestion] = useState(initial?.question ?? "");
   const [options, setOptions] = useState<string[]>(initial?.options ?? ["", ""]);
+  const [optionImages, setOptionImages] = useState<string[]>(
+    initial?.optionImages ?? (initial?.options ?? ["", ""]).map(() => ""),
+  );
   // In edit mode, preserve the existing closing time unless the creator changes it.
   const [preset, setPreset] = useState<ClosingPreset>(() => {
     if (!initial) return "tonight";
@@ -43,6 +47,7 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
   function applyTemplate(t: PollTemplate) {
     setQuestion(t.question);
     setOptions(t.options);
+    setOptionImages(t.options.map(() => ""));
     setChoiceType(t.choiceType);
     setVisibility(t.resultsVisibility);
     setAllowSuggestions(t.allowSuggestions);
@@ -53,12 +58,22 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
     setOptions((prev) => prev.map((o, idx) => (idx === i ? value : o)));
   }
 
+  function setOptionImage(i: number, value: string) {
+    setOptionImages((prev) => prev.map((img, idx) => (idx === i ? value : img)));
+  }
+
   function addOption() {
-    if (options.length < 10) setOptions((prev) => [...prev, ""]);
+    if (options.length < 10) {
+      setOptions((prev) => [...prev, ""]);
+      setOptionImages((prev) => [...prev, ""]);
+    }
   }
 
   function removeOption(i: number) {
-    if (options.length > 2) setOptions((prev) => prev.filter((_, idx) => idx !== i));
+    if (options.length > 2) {
+      setOptions((prev) => prev.filter((_, idx) => idx !== i));
+      setOptionImages((prev) => prev.filter((_, idx) => idx !== i));
+    }
   }
 
   function moveOption(i: number, dir: -1 | 1) {
@@ -69,11 +84,18 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
       [next[i], next[j]] = [next[j], next[i]];
       return next;
     });
+    setOptionImages((prev) => {
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
   }
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const errs = validatePollInput(question, options);
+    const badImage = optionImages.some((img, idx) => options[idx]?.trim() && img.trim() && !isValidHttpsUrl(img));
+    if (badImage) errs.options = "Option image URLs must start with https://";
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
     let closesAt: string | null = null;
@@ -82,9 +104,19 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
     } else {
       closesAt = presetToClosesAt(preset);
     }
+    const cleanedOptions: string[] = [];
+    const cleanedImages: string[] = [];
+    options.forEach((o, i) => {
+      const trimmed = o.trim();
+      if (trimmed.length > 0) {
+        cleanedOptions.push(trimmed);
+        cleanedImages.push(optionImages[i]?.trim() ?? "");
+      }
+    });
     onSubmit({
       question: question.trim(),
-      options: options.map((o) => o.trim()).filter((o) => o.length > 0),
+      options: cleanedOptions,
+      optionImages: cleanedImages,
       closesAt,
       choiceType,
       resultsVisibility: visibility,
@@ -138,48 +170,58 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
         <legend className="font-display text-lg font-extrabold">Options <span className="font-sans text-sm font-medium text-muted">({options.length} of 10)</span></legend>
         <ul className="mt-2 space-y-2">
           {options.map((opt, i) => (
-            <li key={i} className="flex items-center gap-2">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-hairline bg-surface text-sm font-bold text-muted" aria-hidden="true">
-                {i + 1}
-              </span>
+            <li key={i} className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-2 border-hairline bg-surface text-sm font-bold text-muted" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <input
+                  type="text"
+                  value={opt}
+                  onChange={(e) => setOption(i, e.target.value)}
+                  maxLength={100}
+                  placeholder={`Option ${i + 1}`}
+                  aria-label={`Option ${i + 1}`}
+                  className="min-w-0 flex-1 rounded-xl border-2 border-ink bg-surface px-3 py-2.5 placeholder:text-muted/60"
+                />
+                <span className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => moveOption(i, -1)}
+                    disabled={i === 0}
+                    aria-label={`Move option ${i + 1} up`}
+                    className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold disabled:opacity-40"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveOption(i, 1)}
+                    disabled={i === options.length - 1}
+                    aria-label={`Move option ${i + 1} down`}
+                    className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold disabled:opacity-40"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeOption(i)}
+                    disabled={options.length <= 2}
+                    aria-label={`Remove option ${i + 1}`}
+                    className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold text-danger disabled:opacity-40"
+                  >
+                    ✕
+                  </button>
+                </span>
+              </div>
               <input
-                type="text"
-                value={opt}
-                onChange={(e) => setOption(i, e.target.value)}
-                maxLength={100}
-                placeholder={`Option ${i + 1}`}
-                aria-label={`Option ${i + 1}`}
-                className="min-w-0 flex-1 rounded-xl border-2 border-ink bg-surface px-3 py-2.5 placeholder:text-muted/60"
+                type="url"
+                value={optionImages[i] ?? ""}
+                onChange={(e) => setOptionImage(i, e.target.value)}
+                placeholder={`Optional image URL (https://...) for option ${i + 1}`}
+                aria-label={`Option ${i + 1} image URL`}
+                className="ml-12 w-[calc(100%-3rem)] rounded-lg border border-hairline bg-paper px-3 py-1.5 text-xs placeholder:text-muted/60"
               />
-              <span className="flex shrink-0 gap-1">
-                <button
-                  type="button"
-                  onClick={() => moveOption(i, -1)}
-                  disabled={i === 0}
-                  aria-label={`Move option ${i + 1} up`}
-                  className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold disabled:opacity-40"
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  onClick={() => moveOption(i, 1)}
-                  disabled={i === options.length - 1}
-                  aria-label={`Move option ${i + 1} down`}
-                  className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold disabled:opacity-40"
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeOption(i)}
-                  disabled={options.length <= 2}
-                  aria-label={`Remove option ${i + 1}`}
-                  className="rounded-full border-2 border-hairline bg-surface px-2.5 py-1.5 text-sm font-bold text-danger disabled:opacity-40"
-                >
-                  ✕
-                </button>
-              </span>
             </li>
           ))}
         </ul>
@@ -241,6 +283,7 @@ export function PollForm({ initial, submitLabel, onSubmit, showTemplates = true 
               [
                 ["single", "One choice", "Each voter picks a single winner."],
                 ["multi", "Multiple choices", "Each voter can tick several options."],
+                ["ranked", "Ranked choice", "Voters rank options 1st to last; instant-runoff picks the winner."],
               ] as [ChoiceType, string, string][]
             ).map(([value, label, hint]) => (
               <label key={value} className="flex cursor-pointer items-start gap-3 rounded-xl border-2 border-hairline bg-surface p-3 has-checked:border-teal">

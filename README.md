@@ -1,16 +1,16 @@
 # PollCall — Group Polls, Settled
 
-Create a poll, share the link, and let your crew vote from their phones — no accounts, no backend, no database. Live results in the browser, voter suggestions the creator approves or declines, a winner reveal with a downloadable PNG share card, and a sudden-death tiebreaker when it is dead even.
+Create a poll, share a 6-character short link or QR code, and let your crew vote from their phones — no accounts, no setup. Live SSE results, voter suggestions the creator approves or declines, ranked-choice instant-runoff voting, option image thumbnails, a winner reveal with PNG/CSV export, and a sudden-death tiebreaker when it is dead even.
 
 ## Features
 
-- **Dashboard (`/`)** — Active (`My polls`) and `Closed` tabs with status badges, vote counts, closing countdowns, and a 6-template quick-start picker.
-- **Poll Creator (`/new`)** — Question, 2–10 options (add, remove, reorder), closing presets (1 hour, tonight 7 PM, tomorrow 7 PM, custom, or no deadline), single/multi-choice, results visibility (`live`, `afterVote`, `afterClose`, `creator`), voter suggestions toggle, and 6 built-in templates.
-- **Voting (`/poll/[id]`)** — Phone-first ballot with name + deterministic DiceBear avatar, vote editing without duplicate ballots, and live results.
-- **Suggestions** — Voters suggest new options; creators approve (joins with 0 votes) or decline.
-- **Winner Reveal & Sudden-Death (`/poll/[id]/reveal`)** — Winner card with backers, Canvas-generated PNG share card download, reopen control, and a 15-minute sudden-death runoff poll on ties.
-- **Present Mode (`/poll/[id]?present=1`)** — Full-screen live results view with no voting controls.
-- **Theme & Accessibility** — Light/dark paper theme persisted locally (`prefers-color-scheme` fallback), keyboard-operable controls, ARIA live regions, `prefers-reduced-motion` support, and axe-core verified at desktop (`1280x800`) and mobile (`360x800`).
+- **Dashboard (`/`)** — Active (`My polls`) and `Closed` tabs, a **Join with code** field, 6 quick-start templates, and JSON backup export/import.
+- **Poll Creator (`/new`)** — Question, 2–10 options (add, remove, reorder, optional `https://` image URLs), closing presets (1 hour, tonight 7 PM, tomorrow 7 PM, custom, or no deadline), **Single**, **Multi-choice**, or **Ranked choice** (instant-runoff), results visibility (`live`, `afterVote`, `afterClose`, `creator`), and voter suggestions toggle.
+- **Short Share Links & Redirects (`/p/[code]`)** — Polls get a unique 6-character base62 code (without lookalikes `0O1lI`). Legacy `/poll/[id]` UUID links redirect server-side to `/p/[code]`.
+- **Live Results (SSE + Fallback)** — `/api/polls/[code]/stream` pushes updates over Server-Sent Events as votes and suggestions arrive, with automatic refetch on reconnect and a 5-second polling fallback.
+- **QR, Join Code & Embed** — Client-side QR code popover (`qrcode`), copyable `<iframe>` embed snippet (`?embed=1`), and QR + join code header in **Present mode** (`/p/[code]?present=1`).
+- **Winner Reveal, IRV & CSV Export (`/p/[code]/reveal`)** — Winner card with backers, Canvas-generated PNG share card, round-by-round instant-runoff elimination breakdown for ranked polls, creator-only CSV export (`Voter,Options,Time`, no voter IDs), reopen control, and a 15-minute sudden-death tiebreaker.
+- **Theme & Accessibility** — Light/dark paper theme (`prefers-color-scheme` fallback), keyboard-operable controls, ARIA live regions, `prefers-reduced-motion` support, and `axe-core` verified at desktop (`1280x800`) and mobile (`360x800`).
 
 ## Quick Start
 
@@ -34,49 +34,19 @@ npm run dev        # http://localhost:3000
 | `npm run test:e2e` | Run Playwright E2E + axe-core accessibility tests |
 | `npm run check` | Run `typecheck`, `lint`, and `test` sequentially |
 
-No environment variables or secrets are required. See [`.env.example`](.env.example) for optional dev-only LAN origin configuration (`ALLOWED_DEV_ORIGINS`).
+No external database, environment variables, or secrets are required. See [`.env.example`](.env.example) for optional dev-only LAN origin configuration (`ALLOWED_DEV_ORIGINS`).
 
-## Persistence & Cross-Tab Sync
+## Architecture & Persistence
 
-- State is stored in browser `localStorage` under `pollcall:v1` (`StoreData` schema version `1`).
-- First visit seeds one labeled sample poll (`"Pizza night: what are we ordering?"`) with sample votes and one pending suggestion.
-- Multiple tabs in the same browser stay in sync via `storage` events.
-- JSON backup export/import and `"Reset to sample"` are built into the dashboard footer.
-- **Scope note:** There is no server sync in v1; poll links resolve within the browser/device holding the store (or any browser where a backup JSON was imported).
+- **Server Store (`lib/server-store.ts`)** — Stores polls, short codes, ballots, and suggestions in-memory with atomic temp-file hydration (`os.tmpdir()/pollcall-server-store.json`) and sliding-window rate limiting (10 writes / 10s per IP per poll, returning `429` with `Retry-After`).
+- **API Routes (`app/api/polls/**`)** — REST endpoints for creating polls, fetching/patching by code or UUID, casting/updating ballots, moderating suggestions, closing/reopening, creating tiebreakers, and streaming live updates (`GET /api/polls/[code]/stream`).
+- **Client Cache (`lib/store.ts`)** — Stores voter identity (`pollcall:v1` in `localStorage`) and caches synced polls/ballots for instant UI rendering and cross-tab `storage` sync. The seeded `"Pizza night: what are we ordering?"` demo poll stays local-only and labeled `"Sample data"`.
 
-## Project Structure
-
-```text
-app/
-  layout.tsx            # Root layout, Google Fonts (Bricolage Grotesque, Inter), ThemeScript
-  page.tsx              # Dashboard (My polls / Closed, templates, backup export/import)
-  new/page.tsx          # Poll creation page
-  poll/[id]/page.tsx    # Voting, live results, suggestions, present mode
-  poll/[id]/edit/       # Edit poll options and settings
-  poll/[id]/reveal/     # Winner reveal, PNG share card, sudden-death tiebreaker
-  error.tsx             # Route error boundary
-  not-found.tsx         # 404 page
-components/             # UI components (Header, PollCard, PollForm, PollPage, ShareCard, etc.)
-lib/
-  types.ts              # Core TypeScript types (Poll, Vote, Suggestion, StoreData)
-  store.ts              # localStorage store, actions, cross-tab sync, backup import/export
-  tally.ts              # Vote tallying, leader & tie detection
-  templates.ts          # Built-in poll templates
-  seed.ts               # Initial sample poll data
-  time.ts               # Native Intl date/countdown formatting
-  dicebear.ts           # Keyless DiceBear avatar URL builder
-  __tests__/            # Vitest unit tests
-e2e/
-  smoke.spec.ts         # Playwright E2E + axe-core checks (1280px & 360px)
-docs/
-  ARCHITECTURE.md       # Data model, tally rules, and system design
-```
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full data model and routing details.
 
 ## Deployment
 
 ### Node.js / Vercel
-
-Deploy directly to Vercel or any Node.js 20+ host:
 
 ```bash
 npm ci
@@ -90,11 +60,6 @@ npm run start
 docker build -t pollcall .
 docker run -p 3000:3000 pollcall
 ```
-
-## Security & Quality
-
-- `next.config.ts` disables `X-Powered-By` and sets `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy` headers on all routes.
-- CI runs on every push and pull request to `main` via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`typecheck`, `lint`, `vitest`, `next build`, and `playwright` Chromium E2E).
 
 ## Contributing & License
 

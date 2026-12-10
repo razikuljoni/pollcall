@@ -36,21 +36,31 @@ export function OptionRows({
         const suggester = suggestedBy?.[r.optionId];
         const content = (
           <>
-            <span className="flex min-w-0 flex-col gap-1">
-              <span className="flex items-center gap-2 font-semibold">
-                <span className="truncate">{r.text}</span>
-                {mine && (
-                  <span className="shrink-0 rounded-full bg-teal-pale px-2 py-0.5 text-xs font-bold text-teal-ink">
-                    Your vote
+            <span className="flex min-w-0 flex-1 items-center gap-3">
+              {r.imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={r.imageUrl}
+                  alt=""
+                  className="h-10 w-10 shrink-0 rounded-lg border border-hairline object-cover"
+                />
+              )}
+              <span className="flex min-w-0 flex-col gap-1">
+                <span className="flex items-center gap-2 font-semibold">
+                  <span className="truncate">{r.text}</span>
+                  {mine && (
+                    <span className="shrink-0 rounded-full bg-teal-pale px-2 py-0.5 text-xs font-bold text-teal-ink">
+                      Your vote
+                    </span>
+                  )}
+                </span>
+                {suggester && (
+                  <span className="flex items-center gap-1.5 text-sm text-muted">
+                    {suggester.avatarSeed && <Avatar seed={suggester.avatarSeed} name={suggester.name} size={18} />}
+                    Suggested by {suggester.name}
                   </span>
                 )}
               </span>
-              {suggester && (
-                <span className="flex items-center gap-1.5 text-sm text-muted">
-                  {suggester.avatarSeed && <Avatar seed={suggester.avatarSeed} name={suggester.name} size={18} />}
-                  Suggested by {suggester.name}
-                </span>
-              )}
             </span>
             <span className="flex shrink-0 items-center gap-3">
               <span className="h-2.5 w-24 overflow-hidden rounded-full bg-tan sm:w-36" aria-hidden="true">
