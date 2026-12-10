@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { PollCard } from "@/components/PollCard";
 import { exportJson, importJson, migrateLocalPollsToServer, resetToSeed, useStore } from "@/lib/store";
@@ -10,14 +11,25 @@ import { TEMPLATES } from "@/lib/templates";
 type Tab = "mine" | "closed";
 
 export default function Dashboard() {
+  const router = useRouter();
   const store = useStore();
   const [tab, setTab] = useState<Tab>("mine");
   const [importStatus, setImportStatus] = useState("");
+  const [joinCode, setJoinCode] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void migrateLocalPollsToServer();
   }, []);
+
+  function submitJoinCode(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = joinCode.trim();
+    if (!raw) return;
+    const match = raw.match(/\/p\/([A-Za-z0-9]+)/);
+    const code = match ? match[1] : raw;
+    router.push(`/p/${encodeURIComponent(code)}`);
+  }
 
   const myPolls = store.polls.filter((p) => p.status === "open" || p.status === "tiebreak");
   const closedPolls = store.polls.filter((p) => p.status === "closed" || p.status === "reveal");
@@ -48,8 +60,28 @@ export default function Dashboard() {
           <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
             Settle it with a <span className="highlight-word">poll</span>
           </h1>
-          <p className="text-sm text-muted">All data stays in this browser — no account, no server.</p>
+          <p className="text-sm text-muted">Share a short link or join code — no account needed.</p>
         </div>
+
+        <form onSubmit={submitJoinCode} className="mt-5 flex flex-wrap items-center gap-2 rounded-2xl border-2 border-ink bg-surface p-3 shadow-[3px_3px_0_var(--ink)]">
+          <label htmlFor="join-code" className="text-sm font-bold">
+            Join with code
+          </label>
+          <input
+            id="join-code"
+            type="text"
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value)}
+            placeholder="e.g. aB3xK9"
+            className="min-w-0 flex-1 rounded-xl border-2 border-hairline bg-paper px-3 py-1.5 font-mono text-sm"
+          />
+          <button
+            type="submit"
+            className="rounded-full bg-ink px-4 py-1.5 text-sm font-bold text-paper transition-transform hover:-translate-y-0.5"
+          >
+            Join poll
+          </button>
+        </form>
 
         <div className="mt-6 flex gap-2" role="tablist" aria-label="Poll lists">
           <button

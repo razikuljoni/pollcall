@@ -141,6 +141,17 @@ test("short link works in a fresh incognito browser context and old UUID redirec
   // Live SSE update: page1 sees the vote cast on page2 without reload
   await expect(page1.getByText("1 of your crew voted")).toBeVisible({ timeout: 4000 });
 
+  // QR & Embed popover + join code on dashboard
+  await page1.getByRole("button", { name: "QR & Embed" }).click();
+  await expect(page1.getByText("Join code")).toBeVisible();
+  await expect(page1.getByAltText(new RegExp(`QR code to join poll ${code}`))).toBeVisible();
+  await expect(page1.getByText("<iframe")).toBeVisible();
+
+  await page2.goto("/");
+  await page2.getByLabel("Join with code").fill(code);
+  await page2.getByRole("button", { name: "Join poll" }).click();
+  await expect(page2).toHaveURL(new RegExp(`/p/${code}$`));
+
   await ctx1.close();
   await ctx2.close();
 });
