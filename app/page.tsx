@@ -1,10 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Header } from "@/components/Header";
 import { PollCard } from "@/components/PollCard";
-import { exportJson, importJson, resetToSeed, useStore } from "@/lib/store";
+import { exportJson, importJson, migrateLocalPollsToServer, resetToSeed, useStore } from "@/lib/store";
 import { TEMPLATES } from "@/lib/templates";
 
 type Tab = "mine" | "closed";
@@ -14,6 +14,10 @@ export default function Dashboard() {
   const [tab, setTab] = useState<Tab>("mine");
   const [importStatus, setImportStatus] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void migrateLocalPollsToServer();
+  }, []);
 
   const myPolls = store.polls.filter((p) => p.status === "open" || p.status === "tiebreak");
   const closedPolls = store.polls.filter((p) => p.status === "closed" || p.status === "reveal");

@@ -13,6 +13,8 @@ export interface PollOption {
 
 export interface Poll {
   id: string;
+  /** Short 6-character share code (base62 without lookalikes). */
+  code?: string;
   question: string;
   options: PollOption[];
   status: PollStatus;
@@ -25,6 +27,8 @@ export interface Poll {
   ownerId: string;
   /** True for the seeded sample poll — shown with a "Sample data" label. */
   isSample?: boolean;
+  /** True when a local poll failed to upload to the server during migration. */
+  syncPending?: boolean;
   /** When status is "tiebreak", the id of the poll this round settles. */
   tiebreakOf?: string;
   /** When status is "tiebreak", the option ids from the original poll in the runoff. */

@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/Header";
 import { PollForm, type PollFormValues } from "@/components/PollForm";
-import { createPoll } from "@/lib/store";
+import { createPollOnServer, pollPath } from "@/lib/store";
 import { newId } from "@/lib/tally";
 import { TEMPLATES } from "@/lib/templates";
 
@@ -13,8 +13,8 @@ function NewPollForm() {
   const params = useSearchParams();
   const template = TEMPLATES.find((t) => t.id === params.get("template"));
 
-  function submit(values: PollFormValues) {
-    const poll = createPoll({
+  async function submit(values: PollFormValues) {
+    const poll = await createPollOnServer({
       question: values.question,
       options: values.options.map((text) => ({ id: newId(), text })),
       status: "open",
@@ -23,7 +23,7 @@ function NewPollForm() {
       resultsVisibility: values.resultsVisibility,
       allowSuggestions: values.allowSuggestions,
     });
-    router.push(`/poll/${poll.id}`);
+    router.push(pollPath(poll));
   }
 
   return (
