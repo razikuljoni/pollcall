@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* PollCall design tokens — warm cream paper, dark brown ink, orange leader, teal action.
+   Colour roles stay the same in dark mode; only the paper/ink values swap. */
+:root {
+  --paper: #fbf6ec;
+  --surface: #fffdf8;
+  --ink: #2b1d12;
+  --muted: #6b5b4a;
+  --hairline: #d8cdb8;
+  --leader: #e8552d;
+  --leader-deep: #7a3b1e;
+  --ribbon: #f5c344;
+  --highlight: #f7d774;
+  --teal: #1f7a6d;
+  --teal-pale: #d9ede8;
+  --teal-ink: #14544a;
+  --tan: #efe3c8;
+  --emphasis: #c94a24;
+  --danger: #b3371f;
+}
+
+.dark {
+  --paper: #1e150d;
+  --surface: #2a1d12;
+  --ink: #fbf6ec;
+  --muted: #c9b8a3;
+  --hairline: #4a3826;
+  --leader: #e8552d;
+  --leader-deep: #7a3b1e;
+  --ribbon: #f5c344;
+  --highlight: #f7d774;
+  --teal: #3aa08f;
+  --teal-pale: #1d3a33;
+  --teal-ink: #8fd8c9;
+  --tan: #3a2c1c;
+  --emphasis: #f07a52;
+  --danger: #e86a52;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-hairline: var(--hairline);
+  --color-leader: var(--leader);
+  --color-leader-deep: var(--leader-deep);
+  --color-ribbon: var(--ribbon);
+  --color-highlight: var(--highlight);
+  --color-teal: var(--teal);
+  --color-teal-pale: var(--teal-pale);
+  --color-teal-ink: var(--teal-ink);
+  --color-tan: var(--tan);
+  --color-emphasis: var(--emphasis);
+  --color-danger: var(--danger);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: var(--highlight);
+  color: var(--ink);
+}
+
+/* Visible focus everywhere — keyboard-operable voting is a requirement. */
+:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Yellow highlight swash behind display words, as in the reference. */
+.highlight-word {
+  background-image: linear-gradient(transparent 55%, color-mix(in srgb, var(--highlight) 65%, transparent) 55%);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  padding: 0 0.08em;
+  border-radius: 0.1em;
+}
+
+/* Option bars animate width; reduced motion gets instant state. */
+.option-bar {
+  transition: width 300ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .option-bar {
+    transition: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Diagonal "IN THE LEAD" ribbon on the leader card. */
+.ribbon {
+  position: absolute;
+  top: 14px;
+  right: -34px;
+  transform: rotate(38deg);
+  background: var(--ribbon);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 36px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  white-space: nowrap;
+}

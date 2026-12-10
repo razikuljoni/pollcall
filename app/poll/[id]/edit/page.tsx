@@ -1,0 +1,120 @@
+"use client";
+
+import { Suspense, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { Header } from "@/components/Header";
+import { PollForm, type PollFormValues } from "@/components/PollForm";
+import { tallyVotes, newId } from "@/lib/tally";
+import { updatePoll, useStore } from "@/lib/store";
+
+function EditPollPageInner() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const store = useStore();
+  const poll = store.polls.find((p) => p.id === params.id);
+  const [notice, setNotice] = useState("");
+
+  if (!poll) {
+    return (
+      <div className="min-h-full">
+        <Header />
+        <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-10 text-center">
+          <h1 className="font-display text-3xl font-extrabold">Poll not found</h1>
+          <Link href="/" className="mt-6 inline-block rounded-full bg-leader px-6 py-3 font-bold text-white">
+            Back to my polls
+          </Link>
+        </main>
+      </div>
+    );
+  }
+
+  const isOwner = poll.ownerId === store.ownerId;
+  const counts = tallyVotes(poll, store.votes);
+  // Narrowed alias: TS does not carry the `!poll` guard into closures.
+  const activePoll = poll;
+
+  function submit(values: PollFormValues) {
+    // Keep ids for options that still exist (by text) so their votes stay attached.
+    const kept = new Map(activePoll.options.map((o) => [o.text, o.id]));
+    const newOptions = values.options.map((text) => ({
+      id: kept.get(text) ?? newId(),
+      text,
+      suggestedBy: activePoll.options.find((o) => o.text === text)?.suggestedBy,
+      suggestedByAvatar: activePoll.options.find((o) => o.text === text)?.suggestedByAvatar,
+    }));
+    const removed = activePoll.options.filter((o) => !values.options.includes(o.text));
+    const removedVoted = removed.filter((o) => (counts.get(o.id) ?? 0) > 0);
+    updatePoll(activePoll.id, {
+      question: values.question,
+      options: newOptions,
+      closesAt: values.closesAt,
+      choiceType: values.choiceType,
+      resultsVisibility: values.resultsVisibility,
+      allowSuggestions: values.allowSuggestions,
+      hiddenOptionIds: [
+        ...(activePoll.hiddenOptionIds ?? []),
+        ...removedVoted.map((o) => o.id),
+      ],
+    });
+    if (removedVoted.length > 0) {
+      setNotice(
+        `${removedVoted.length} removed option${removedVoted.length > 1 ? "s" : ""} had votes — those votes are hidden, not deleted.`,
+      );
+    }
+    router.push(`/poll/${activePoll.id}`);
+  }
+
+  return (
+    <div className="min-h-full">
+      <Header />
+      <main className="mx-auto w-full max-w-3xl px-4 pb-16 pt-6">
+        <h1 className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">
+          Edit <span className="highlight-word">poll</span>
+        </h1>
+        <p className="mt-2 text-muted">
+          Votes stay attached to options that keep their text. Removing a voted option hides its votes.
+        </p>
+        {!isOwner ? (
+          <p role="alert" className="mt-4 rounded-xl border-2 border-danger bg-surface p-4 font-semibold text-danger">
+            Only the poll creator can edit this poll on this device.
+          </p>
+        ) : (
+          <div className="mt-6 rounded-2xl border-2 border-ink bg-surface p-5 shadow-[3px_3px_0_var(--ink)] sm:p-6">
+            <PollForm
+              submitLabel="Save changes"
+              onSubmit={submit}
+              showTemplates={false}
+              initial={{
+                question: poll.question,
+                options: poll.options.map((o) => o.text),
+                closesAt: poll.closesAt,
+                choiceType: poll.choiceType,
+                resultsVisibility: poll.resultsVisibility,
+                allowSuggestions: poll.allowSuggestions,
+              }}
+            />
+          </div>
+        )}
+        {notice && (
+          <p role="status" className="mt-4 text-sm font-semibold text-teal-ink">
+            {notice}
+          </p>
+        )}
+        <p className="mt-4 text-center">
+          <Link href={`/poll/${poll.id}`} className="font-bold text-teal-ink underline">
+            Back to poll
+          </Link>
+        </p>
+      </main>
+    </div>
+  );
+}
+
+export default function EditPollPage() {
+  return (
+    <Suspense fallback={<div className="mx-auto max-w-3xl px-4 pt-10"><p>Loading…</p></div>}>
+      <EditPollPageInner />
+    </Suspense>
+  );
+}
