@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Identity, Poll, StoreData, Suggestion, Vote } from "./types";
 import { STORAGE_KEY } from "./types";
 import { newId } from "./tally";
+import { isPast } from "./time";
 import { buildSeedData } from "./seed";
 
 /**
@@ -166,7 +167,14 @@ export function closePoll(id: string) {
 }
 
 export function reopenPoll(id: string) {
-  updatePoll(id, { status: "open" });
+  update((d) => ({
+    ...d,
+    polls: d.polls.map((p) =>
+      p.id === id
+        ? { ...p, status: "open", ...(isPast(p.closesAt) ? { closesAt: null } : {}) }
+        : p,
+    ),
+  }));
 }
 
 /**
