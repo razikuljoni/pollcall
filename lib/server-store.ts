@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ChoiceType, Poll, PollOption, ResultsVisibility, Suggestion, Vote } from "./types";
-import { newId, validatePollInput } from "./tally";
+import { isValidHttpsUrl, newId, validatePollInput } from "./tally";
 
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
 const CODE_LENGTH = 6;
@@ -210,6 +210,7 @@ export function createServerPoll(
         : {
             id: o.id || newId(),
             text: o.text.trim(),
+            ...(isValidHttpsUrl(o.imageUrl) ? { imageUrl: o.imageUrl!.trim() } : {}),
             ...(o.suggestedBy ? { suggestedBy: o.suggestedBy } : {}),
             ...(o.suggestedByAvatar ? { suggestedByAvatar: o.suggestedByAvatar } : {}),
           },
@@ -275,7 +276,7 @@ export function castServerVote(
   if (selected.length === 0) {
     return { ok: false, status: 400, error: "Select at least one valid option." };
   }
-  if (poll.choiceType !== "multi" && selected.length > 1) {
+  if (poll.choiceType === "single" && selected.length > 1) {
     return { ok: false, status: 400, error: "This poll allows only one option." };
   }
 

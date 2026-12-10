@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Header } from "@/components/Header";
 import { PollForm, type PollFormValues } from "@/components/PollForm";
-import { tallyVotes, newId } from "@/lib/tally";
+import { isValidHttpsUrl, newId, tallyVotes } from "@/lib/tally";
 import { fetchPollFromServer, pollPath, updatePollOnServer, useStore } from "@/lib/store";
 
 function EditPollPageInner() {
@@ -61,12 +61,17 @@ function EditPollPageInner() {
   async function submit(values: PollFormValues) {
     // Keep ids for options that still exist (by text) so their votes stay attached.
     const kept = new Map(activePoll.options.map((o) => [o.text, o.id]));
-    const newOptions = values.options.map((text) => ({
-      id: kept.get(text) ?? newId(),
-      text,
-      suggestedBy: activePoll.options.find((o) => o.text === text)?.suggestedBy,
-      suggestedByAvatar: activePoll.options.find((o) => o.text === text)?.suggestedByAvatar,
-    }));
+    const newOptions = values.options.map((text, idx) => {
+      const existing = activePoll.options.find((o) => o.text === text);
+      const img = values.optionImages?.[idx];
+      return {
+        id: kept.get(text) ?? newId(),
+        text,
+        ...(isValidHttpsUrl(img) ? { imageUrl: img!.trim() } : {}),
+        suggestedBy: existing?.suggestedBy,
+        suggestedByAvatar: existing?.suggestedByAvatar,
+      };
+    });
     const removed = activePoll.options.filter((o) => !values.options.includes(o.text));
     const removedVoted = removed.filter((o) => (counts.get(o.id) ?? 0) > 0);
     await updatePollOnServer(activePoll, {
@@ -112,6 +117,7 @@ function EditPollPageInner() {
               initial={{
                 question: poll.question,
                 options: poll.options.map((o) => o.text),
+                optionImages: poll.options.map((o) => o.imageUrl ?? ""),
                 closesAt: poll.closesAt,
                 choiceType: poll.choiceType,
                 resultsVisibility: poll.resultsVisibility,

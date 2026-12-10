@@ -155,3 +155,27 @@ test("short link works in a fresh incognito browser context and old UUID redirec
   await ctx1.close();
   await ctx2.close();
 });
+
+test("ranked-choice poll with image option and CSV export", async ({ page }) => {
+  await page.goto("/new");
+  await page.getByLabel("Question").fill("Ranked test: best snack?");
+  await page.getByLabel("Option 1", { exact: true }).fill("Pretzels");
+  await page.getByLabel("Option 1 image URL").fill("https://api.dicebear.com/9.x/adventurer/svg?seed=Pretzels");
+  await page.getByLabel("Option 2", { exact: true }).fill("Popcorn");
+  await page.getByRole("button", { name: "+ Add option" }).click();
+  await page.getByLabel("Option 3", { exact: true }).fill("Nachos");
+  await page.getByLabel(/Ranked choice/).check();
+  await page.getByRole("button", { name: "Create poll" }).click();
+
+  await expect(page).toHaveURL(/\/p\//);
+  await setIdentity(page, "Ranked Voter");
+  await page.getByRole("button", { name: "Move Popcorn up" }).click();
+  await page.getByRole("button", { name: "Cast my vote" }).click();
+  await expect(page.getByText("Vote counted — thanks!")).toBeVisible();
+
+  await page.getByRole("button", { name: "End voting" }).click();
+  await page.getByRole("link", { name: "Reveal the winner" }).click();
+  await expect(page).toHaveURL(/\/reveal$/);
+  await expect(page.getByText("Instant-runoff rounds")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download results (.csv)" })).toBeVisible();
+});
